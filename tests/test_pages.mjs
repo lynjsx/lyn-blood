@@ -45,6 +45,13 @@ fn Search(who: str = "you") -> Node {
 `,
   'ui/pages/NotFound.lynb': `fn NotFound() -> Node { <h1>Nothing here</h1> }
 `,
+  'ui/pages/Maybe.lynb': `fn at(n: u64) -> Option<str> { if n == 1 { .Some("one") } else { .None } }
+fn Maybe(n: u64 = 0) -> Node {
+    let size = state(n)
+    let .Some(word) = at(n) else { Page.status(410); return <p id="none">nothing at {n}</p> }
+    return <main><b>{word} {size}</b><input onInput={(e) => size = std.text.parse_u64(e.target.value) catch { _ => 0 }} /></main>
+}
+`,
   'ui/pages/shop/Layout.lynb': `fn Layout(children: Node) -> Node {
     let cart = context("cart", [1u64])
     let open = state(false)
@@ -117,6 +124,13 @@ await one('line', '    if n == 2 { return <p>2</p> }\n    Page.title("x")\n    r
 await one('name', '    let x = 1\n    if n == 2 { return <p>{x}</p> }\n    let x = 2\n    return <p>{x}</p>', /Index\.lynb:6.*name that isn't used above/);
 await one('markup', '    let part = <b>{n}</b>\n    return <p>{part}</p>', /Index\.lynb:4.*Markup in a let is drawn once/);
 await one('context', '    let x = context(n, 1)\n    return <p>{x}</p>', /Index\.lynb:4.*context\(\.\.\.\) takes a name/);
+{
+  const s = await serve(dir), p = await open(s, '/maybe?n=1'), none = await open(s, '/maybe');
+  same([none.status, none.text('#none')], [410, 'nothing at 0'], 'let .Some(x) = .. else { return markup }');
+  await p.type('input', '12'); const a = p.text('b'); await p.type('input', '12x');
+  same([a, p.text('b'), p.errors], ['one 12', 'one 0', []], 'the text of a field as a number');
+  p.close(); none.close(); s.stop();
+}
 // which component of a file is its page
 const which = app('which', {
   'ui/pages/Half.lynb': 'fn Few(v: u64) -> Node { <i>few {v}</i> }\nfn Half() -> Node { <main>half <Few v={3} /></main> }\n',

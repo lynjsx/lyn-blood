@@ -16,7 +16,9 @@ const casts = own => ['u8', 'i8', 'u16', 'i16', 'u32', 'i32', 'u64', 'i64'].filt
 const FOPS = ['a + b', 'a - b', 'a * b', 'a / b', 'a < b', 'a >= b', 'a == b', 'a != b', 'a', '-a', 'a * 3.0 - b / 7.0'];
 const SOPS = ['a.len()', 'a.is_empty()', 'a.contains(b)', 'a.starts_with(b)', 'a.ends_with(b)', 'a == b', 'a != b', 'a < b', 'a >= b', 'a.trim()', 'a.replace("a", b)', 'a.replace(b, "-")', 'a[0..1]', 'a[1..]', 'a[..a.len()]', 'a[1..3]', 'a.byte(0)', 'a.split(",").len()', 'a.lines().len()'];
 // whole pieces: `out` is what is compared
+const NUMBERS = ['0', '7', '+7', '-7', '-0', '007', '', ' 1', '1 ', '1x', '+', '-', '--1', '1.5', '18446744073709551615', '18446744073709551616', '9223372036854775807', '-9223372036854775808', '9223372036854775808', '9007199254740993', '1e3', '1E+3', '1e', '.5', '5.', '.', '-.5', '1_000', '0x10', 'inf', 'NaN', 'Infinity', 'INF', '-inf', '+infinity', '-nan', 'infi', '1e400', '1e-400', '١', '0.1'];
 const PIECES = [
+  ...NUMBERS.flatMap(t => ['text.parse_u64', 'text.parse_i64', 'num.parse_i64', 'num.parse_f64'].map(f => `let n = std.${f}(${JSON.stringify(t)}) catch { _ => ${f.endsWith('f64') ? '99.0' : '99'} }; out = "$n"`)),
   'let l: Vec<u64> = [3, 1, 2]; l.push(9); l[0] = 5; out = "${l[0]}${l.len()}"',
   'let l: Vec<u64> = [3, 1, 2]; let m = l.clone(); m[1] = 7; out = "${l[1]} ${m[1]}"',
   'let l: Vec<u64> = [3]; out = "${l[1]}"',

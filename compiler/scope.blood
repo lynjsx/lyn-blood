@@ -464,6 +464,7 @@ fn Cx.call_type(cx: Cx, pr: Project, n: Node) -> str {
     let f = p.nodes[n.a]
     if !(f.k is .Field) { return "" }
     let m = p.src[f.s..f.e].clone()
+    if m.starts_with("parse_") { if parses(cx.path(pr, n.a)) is .Some(t) { return t } }
     let of = cx.ty(pr, f.a)
     if has(["len", "count", "byte_len"], m) { return "u64" }
     if m == "byte" && of == "str" { return "u8" }

@@ -4,7 +4,9 @@
 // that way in JSON, too, so it never becomes another number on its way.
 (function (w) {
   "use strict";
-  const fail = (m) => { throw new Error(m); };
+  // (a trap: it ends the handler, and no catch in it hears of it)
+  const fail = (m) => { throw Object.assign(new Error(m), { trap: true }); };
+  const unfit = (m) => { throw new Error(m); };
   const enc = new TextEncoder(), dec = new TextDecoder("utf-8", { fatal: true });
   const ascii = (s) => { for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 127) return false; return true; };
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -23,6 +25,15 @@
   const at = (a, i) => num(i) && i >= 0 && i < a.length ? i : fail("Index out of bounds: " + i + " of " + a.length);
 
   const $b = {
+    // std.text.parse_u64 and its like: the whole text is the number, or it is a failure
+    parse(s, t) {
+      const word = t === "f64" && /^([+-]?)(?:(inf(?:inity)?)|nan)$/i.exec(s);
+      if (word) return !word[2] ? NaN : word[1] === "-" ? -Infinity : Infinity;
+      if (t === "f64") return /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s) ? Number(s) : unfit("Malformed");
+      if (!(t === "u64" ? /^\+?\d+$/ : /^[+-]?\d+$/).test(s)) unfit("Malformed");
+      const r = BigInt(s.replace("+", "")), e = ENDS[t];
+      return r < e[0] || r > e[1] ? unfit("Overflow") : tell(r);
+    },
     add(a, b, t) { if (num(a) && num(b)) { const r = a + b; if (small(r, t)) return r; } return fit(BigInt(a) + BigInt(b), t, "+"); },
     sub(a, b, t) { if (num(a) && num(b)) { const r = a - b; if (small(r, t)) return r; } return fit(BigInt(a) - BigInt(b), t, "-"); },
     mul(a, b, t) { if (num(a) && num(b)) { const r = a * b; if (small(r, t)) return r + 0; } return fit(BigInt(a) * BigInt(b), t, "*"); },

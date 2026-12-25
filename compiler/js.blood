@@ -332,6 +332,7 @@ fn Cx.call(mut cx: Cx, pr: Project, i: u64, n: Node) -> str fails { Wrong } {
         let whole = cx.path(pr, n.a)
         if whole == "Page.title" && cx.handler && n.n == 1 { return "(document.title=${cx.js(pr, p.kids[n.list])?})" }
         if whole == "Page.go" && cx.handler && n.n == 1 { return "__lyn.navigate(${cx.js(pr, p.kids[n.list])?})" }
+        if parses(whole) is .Some(t) { if n.n == 1 { return "$$b.parse(${cx.js(pr, p.kids[n.list])?},\"$t\")" } }
         if whole != "" { fail wrong_at(n, "$whole(...) is a matter of the server. Put it into a function, and call that") }
     }
     let a = cx.js(pr, f.a)?
@@ -704,10 +705,15 @@ fn Cx.assign(mut cx: Cx, pr: Project, n: Node) -> str fails { Wrong } {
     cx.put(at.0, at.1, r)
 }
 /// f(x) catch { Refused { text, .. } => .., _ => .. }: what the server said, or that it couldn't be asked
+/// std.text.parse_u64 -> "u64"
+pub fn parses(name: str) -> Option<str> {
+    for t in ["u64", "i64", "f64"] { if name == "std.num.parse_$t" || (name == "std.text.parse_$t" && t != "f64") { return .Some(t.clone()) } }
+    .None
+}
 fn Cx.caught(mut cx: Cx, pr: Project, n: Node, to: str) -> str fails { Wrong } {
     let p = pr.files[cx.file].p
     if n.k is .Try && !n.flag { fail wrong_at(n, "try without catch isn't possible in the browser's code: write a catch { ... } behind it") }
-    let out: str = "try{${cx.tail(pr, n.a, to)?}}catch(_f){"
+    let out: str = "try{${cx.tail(pr, n.a, to)?}}catch(_f){if(_f.trap)throw _f;"
     let all = false
     for j in 0..n.n {
         let arm = p.nodes[p.kids[n.list + j]]

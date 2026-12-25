@@ -820,6 +820,16 @@ fn Cx.body(mut cx: Cx, pr: Project, body: Node, start: u64, states: Vec<u64>, mu
                 continue
             }
         }
+        if n.k is .Let && n.c != 0 && p.nodes[n.c].k is .Block && has_kind(p, n.c, K.Return) {
+            // let .Some(x) = f() else { return <p>..</p> }
+            if cx.live(pr, n.b) { fail wrong_at(n, "This let depends on state, and its else would run once, on the server. Write it in the markup: {match ... { ... }}") }
+            o.take(p.src, n.at, p.nodes[n.b].at)
+            cx.paste(pr, n.b, mut o)?
+            o.put(" else {")
+            cx.body(pr, p.nodes[n.c], p.nodes[n.c].at + 1, states, mut o)?
+            o.put(" }")
+            continue
+        }
         if n.k is .Return || (last && !(n.k is .Let || n.k is .Assign || n.k is .For || n.k is .While)) {
             let m = if n.k is .Return { n.a } else { k }
             cx.page(pr, m, states.len() > 0, mut o)?
