@@ -1,0 +1,33 @@
+:root { --ground: #f4f6fb; --card: #fff; --line: #dde3ee; --ink: #17203a; --quiet: #64708a; --strong: #4f46e5; }
+@media (prefers-color-scheme: dark) { :root { --ground: #10141f; --card: #1b2131; --line: #2d3548; --ink: #e7ebf5; --quiet: #98a2b8; --strong: #8b85ff; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 14px/1.45 system-ui, sans-serif; }
+button, input, select, textarea { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 5px 10px; }
+button { cursor: pointer; }
+h1 { font-size: 20px; margin: 0; } h2 { font-size: 14px; margin: 0 0 8px; display: flex; align-items: center; gap: 7px; } h3 { font-size: 14px; margin: 0 0 6px; }
+.quiet { color: var(--quiet); }
+.problem { background: #dc26261f; border: 1px solid #dc2626; border-radius: 8px; padding: 8px 12px; }
+.page { padding: 18px 22px; }
+.page header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+.who { margin-left: auto; }
+.chip { border-radius: 99px; } .chip.on { background: var(--strong); border-color: var(--strong); color: #fff; }
+.board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(240px, 1fr); gap: 14px; overflow-x: auto; }
+.column { background: color-mix(in srgb, var(--card) 55%, var(--ground)); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-height: 60vh; }
+.column.over { outline: 2px solid var(--strong); }
+.dot { width: 9px; height: 9px; border-radius: 99px; }
+.count { color: var(--quiet); font-weight: 500; } .count.full { color: #dc2626; }
+.add { margin-left: auto; padding: 1px 8px; }
+.new input { width: 100%; margin-bottom: 10px; }
+.card { background: var(--card); border: 1px solid var(--line); border-left: 4px solid #f59e0b; border-radius: 9px; padding: 10px; margin-bottom: 10px; cursor: pointer; }
+.card.high { border-left-color: #dc2626; } .card.low { border-left-color: #94a3b8; }
+.card p { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 0; color: var(--quiet); font-size: 12px; }
+.card button { padding: 0 7px; }
+.late { color: #dc2626; font-weight: 600; }
+.face { margin-left: auto; color: #fff; border-radius: 99px; padding: 1px 8px; }
+aside { position: fixed; inset: 0 0 0 auto; width: min(420px, 100%); background: var(--card); border-left: 1px solid var(--line); padding: 20px; overflow-y: auto; box-shadow: -12px 0 40px #0003; }
+aside h2 { font-size: 17px; } aside h2 button { margin-left: auto; }
+aside form { display: grid; gap: 10px; margin-bottom: 16px; }
+label { display: grid; gap: 4px; color: var(--quiet); }
+.comment { border-top: 1px solid var(--line); padding-top: 8px; }
+.login { max-width: 340px; margin: 12vh auto; padding: 24px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+.login form { display: grid; gap: 12px; margin: 16px 0; }

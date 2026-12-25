@@ -1,4 +1,5 @@
 /* What an app asks for with Db, Page, Auth and so on (lyn_services.h). The numbers are those of sdk/lyn/services.blood. */
+#include "lyn_crypto.h"
 #include "lyn_services.h"
 #include "lyn_auth.h"
 #include "lyn_batteries.h"
@@ -41,6 +42,16 @@ static LynServed ask_db(LynDb *db, uint32_t what, const LynVal *a, LynBuf *out, 
     }
     LynVal *rows = lyn_db_try(db, text(a, 0), lyn_arr_len(values) ? values : NULL);
     if (!rows) return denied(db, why, cap);
+    const LynVal *top = lyn_arr_get(rows, 0);
+    if (what != 16 && top && top->type == LYN_OBJ && top->u.o.len == 1) { /* one column: as plain values, too, for a Vec<u64> */
+        lynbuf_appendf(out, "1[");
+        for (size_t i = 0; i < (what == 10 ? lyn_arr_len(rows) : 1); i++) {
+            const LynVal *row = lyn_arr_get(rows, i);
+            if (i) lynbuf_appendf(out, ",");
+            put(out, row->u.o.entries[0].val);
+        }
+        lynbuf_appendf(out, "]\n");
+    }
     if (what == 10) put(out, rows);
     else {
         const LynVal *row = lyn_arr_get(rows, 0);
@@ -101,6 +112,7 @@ LynServed lyn_serve_app(LynReqCtx *rc, uint32_t what, const LynVal *a, LynBuf *o
             break;
         }
         case 48: put_bool(out, auth_user() != NULL); break;
+        case 49: { const int64_t n = number(a, 0); char *s = lyn_random_hex((size_t)(n < 1 ? 1 : n > 64 ? 64 : n)); put_text(out, s); free(s); break; }
         case 50: put(out, session_get(text(a, 0))); break;
         case 51: session_set(text(a, 0), lyn_clone(lyn_arr_get(a, 1))); break;
         case 52: session_del(text(a, 0)); break;

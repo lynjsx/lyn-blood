@@ -52,7 +52,7 @@ fn move_packs(from: u64, to: u64, packs: u64) -> bool {
 }
 ```
 
-- A row becomes a struct by the names of its columns. A column that can be NULL is an `Option`.
+- A row becomes a struct by the names of its columns. A column that can be NULL is an `Option`. With one column the list can hold the values themselves: `let names: Vec<str> = Db.all("SELECT name FROM teas", ())`.
 - **Values stand behind the statement**, for its question marks: `()` for none, one alone, several in brackets. A visitor's text never belongs into the statement itself.
 - `Db.run` gives `changes`, how many rows it changed, and `id`, that of the new row.
 - A statement that fails ends the call, and the server's log says why, with the line. `catch` it where the app knows better, as in `add`.

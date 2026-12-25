@@ -1,0 +1,28 @@
+fn Login() -> Node {
+    if Auth.signed_in() { Page.redirect("/") }
+    Page.title("Sign in")
+    let email = state("maya@kanban.example")
+    let password = state("")
+    let problem = state("")
+    return (
+        <main class="login">
+            <h1>Kanban</h1>
+            <form onSubmit={(e) => {
+                e.preventDefault()
+                app.accounts.sign_in(email, password) catch { Refused { text, .. } => { problem = text; return } }
+                Page.go("/")
+            }}>
+                <label>Who <select value={email} onChange={(e) => email = e.target.value}>
+                    <option value="maya@kanban.example">Maya, may do everything</option>
+                    <option value="jordan@kanban.example">Jordan, a lead</option>
+                    <option value="nadia@kanban.example">Nadia, a member</option>
+                    <option value="rafael@kanban.example">Rafael, only watches</option>
+                </select></label>
+                <label>Password <input type="password" required value={password} onInput={(e) => password = e.target.value} /></label>
+                <button type="submit">Sign in</button>
+            </form>
+            {if problem != "" { <p class="problem" role="alert">{problem}</p> }}
+            <p class="quiet">The password stands in the terminal, or in .env as DEMO_PASSWORD.</p>
+        </main>
+    )
+}

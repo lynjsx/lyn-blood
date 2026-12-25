@@ -1,0 +1,136 @@
+// The board. The address /?task=3 opens a task.
+
+fn fits(t: app.board.Task, search: str, only_high: bool, mine: u64) -> bool {
+    if only_high && t.priority != app.board.Priority.High { return false }
+    if mine != 0 && t.user_id != mine { return false }
+    t.title.contains(search) || t.who.contains(search)
+}
+
+fn count(tasks: Vec<app.board.Task>, column: u64) -> u64 {
+    let n: u64 = 0
+    for t in tasks { if t.column_id == column { n += 1 } }
+    n
+}
+
+@auth
+fn Index(task: u64 = 0) -> Node {
+    Page.title("Kanban")
+    let me = app.accounts.me()
+    let my_id = me.id
+    let may_edit = Auth.can("tasks.edit")
+    let may_delete = Auth.can("tasks.delete")
+    let everybody = app.board.people()
+
+    let board: app.board.Board = live("board", app.board.load())
+    let search = state("")
+    let only_high = state(false)
+    let mine = state(0u64)
+    let dragged = state(0u64)
+    let over = state(0u64)
+    let adding = state(0u64)
+    let draft = state("")
+    let open = state(task)
+    let form: Option<app.board.Task> = state(.None)
+    let said: Vec<app.board.Comment> = state(if task == 0 { [] } else { app.board.comments(task) })
+    let words = state("")
+    let problem = state("")
+
+    return (
+        <main class="page">
+            <header>
+                <h1>Kanban</h1>
+                <span class="quiet">{board.tasks.len()} tasks</span>
+                <input type="search" placeholder="Search" aria-label="Search" value={search} onInput={(e) => search = e.target.value} />
+                <button id="high" class={if only_high { "chip on" } else { "chip" }} onClick={() => only_high = !only_high}>high</button>
+                <button id="mine" class={if mine != 0 { "chip on" } else { "chip" }} onClick={() => mine = if mine == 0 { my_id } else { 0 }}>mine</button>
+                <span class="who">{me.name}</span>
+                <button id="out" onClick={() => { app.accounts.sign_out(); Page.go("/login") }}>Sign out</button>
+            </header>
+            {if problem != "" { <p class="problem" role="alert">{problem} <button onClick={() => problem = ""}>OK</button></p> }}
+
+            <section class="board">
+                {for i in 0..board.columns.len() {
+                    let c = board.columns[i]
+                    let here = count(board.tasks, c.id)
+                    <div key={c.id} class={if over == c.id { "column over" } else { "column" }}
+                        onDragOver={(e) => { e.preventDefault(); over = c.id }}
+                        onDrop={(e) => {
+                            e.preventDefault()
+                            let id = dragged
+                            dragged = 0
+                            over = 0
+                            if id == 0 { return }
+                            board = app.board.move_to(id, c.id, 0) catch { Refused { text, .. } => { problem = text; return } }
+                        }}>
+                        <h2>
+                            <i class="dot" style="background: ${c.color}"></i>{c.name}
+                            <span class={if c.most > 0 && here > c.most { "count full" } else { "count" }}>{here}{if c.most > 0 { <>/{c.most}</> }}</span>
+                            {if may_edit { <button class="add" title="Add a task" onClick={() => { adding = c.id; draft = "" }}>+</button> }}
+                        </h2>
+                        {if adding == c.id {
+                            <form class="new" onSubmit={(e) => {
+                                e.preventDefault()
+                                board = app.board.add(c.id, draft) catch { Refused { text, .. } => { problem = text; return } }
+                                adding = 0
+                            }}><input placeholder="Title" aria-label="Title" value={draft} onInput={(e) => draft = e.target.value} /></form>
+                        }}
+                        {for t in board.tasks {
+                            if t.column_id == c.id && fits(t, search, only_high, mine) {
+                                <article key={t.id} draggable={if may_edit { "true" } else { "false" }} class={match t.priority { .High => "card high", .Medium => "card", .Low => "card low" }}
+                                    onDragStart={() => dragged = t.id}
+                                    onClick={() => { open = t.id; form = .Some(t); words = ""; said = app.board.comments(t.id) }}>
+                                    <h3>{t.title}</h3>
+                                    <p>
+                                        {if t.due != "" { <span class={if t.late && !c.is_done { "late" } else { "" }}>{t.due}</span> }}
+                                        {if t.comments > 0 { <span class="said">{t.comments} said</span> }}
+                                        <span class="points">{t.points}</span>
+                                        {if may_edit && i > 0 { <button class="back" title="One column back" onClick={(e) => { e.stopPropagation(); board = app.board.move_to(t.id, board.columns[i - 1].id, 0) catch { Refused { text, .. } => { problem = text; return } } }}>←</button> }}
+                                        {if may_edit && i + 1 < board.columns.len() { <button class="on" title="One column on" onClick={(e) => { e.stopPropagation(); board = app.board.move_to(t.id, board.columns[i + 1].id, 0) catch { Refused { text, .. } => { problem = text; return } } }}>→</button> }}
+                                        <span class="face" style="background: ${t.color}">{t.who}</span>
+                                    </p>
+                                </article>
+                            }
+                        }}
+                    </div>
+                }}
+            </section>
+
+            {for t in board.tasks {
+                if t.id == open {
+                    <aside key={t.id} role="dialog" aria-label={t.title}>
+                        <h2>{t.title} <button id="close" title="Close" onClick={() => { open = 0; form = .None }}>×</button></h2>
+                        {if form is .Some(f) {
+                            <form id="edit" onSubmit={(e) => {
+                                e.preventDefault()
+                                board = app.board.save(f) catch { Refused { text, .. } => { problem = text; return } }
+                                open = 0
+                                form = .None
+                            }}>
+                                <label>Title <input name="title" value={f.title} disabled={!may_edit} onInput={(e) => form = .Some(app.board.Task { title: e.target.value, ..f })} /></label>
+                                <label>About <textarea rows="3" value={f.about} disabled={!may_edit} onInput={(e) => form = .Some(app.board.Task { about: e.target.value, ..f })}></textarea></label>
+                                <label>Priority <select value={app.board.word(f.priority)} disabled={!may_edit} onChange={(e) => form = .Some(app.board.Task { priority: match e.target.value { "High" => .High, "Low" => .Low, _ => .Medium }, ..f })}><option>High</option><option>Medium</option><option>Low</option></select></label>
+                                <label>Points <input name="points" type="number" min="0" max="40" value={f.points} disabled={!may_edit} onInput={(e) => { let n = std.text.parse_u64(e.target.value) catch { _ => 0 }; form = .Some(app.board.Task { points: n, ..f }) }} /></label>
+                                <label>Who <select value={f.user_id} disabled={!may_edit} onChange={(e) => { let n = std.text.parse_u64(e.target.value) catch { _ => 0 }; form = .Some(app.board.Task { user_id: n, ..f }) }}><option value="0">nobody</option>{for p in everybody { <option value={p.id}>{p.name}</option> }}</select></label>
+                                <label>Due <input type="date" value={f.due} disabled={!may_edit} onInput={(e) => form = .Some(app.board.Task { due: e.target.value, ..f })} /></label>
+                                {if may_edit { <button type="submit">Save</button> }}
+                                {if may_delete { <button id="delete" type="button" onClick={() => {
+                                    board = app.board.remove(f.id) catch { Refused { text, .. } => { problem = text; return } }
+                                    open = 0
+                                    form = .None
+                                }}>Delete</button> }}
+                            </form>
+                        } else { <p>{t.about}</p> }}
+                        {for s in said { <p key={s.id} class="comment"><b>{s.name}</b> {s.body}</p> }}
+                        {if may_edit {
+                            <form id="say" onSubmit={(e) => {
+                                e.preventDefault()
+                                said = app.board.say(t.id, words) catch { Refused { text, .. } => { problem = text; return } }
+                                words = ""
+                            }}><input placeholder="Write a comment" aria-label="A comment" value={words} onInput={(e) => words = e.target.value} /></form>
+                        }}
+                    </aside>
+                }
+            }}
+        </main>
+    )
+}

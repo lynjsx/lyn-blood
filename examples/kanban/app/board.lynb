@@ -1,0 +1,130 @@
+/// The board: every change goes through a function here, which looks at what is asked and tells the other pages.
+namespace app.board
+
+enum Priority { High, Medium, Low }
+
+struct Column { id: u64, name: str, color: str, most: u64, is_done: bool }
+struct Task {
+    id: u64, column_id: u64, title: str, about: str, priority: Priority, points: u64,
+    user_id: u64, who: str, color: str, due: str, late: bool, comments: u64,
+}
+struct Board { columns: Vec<Column>, tasks: Vec<Task> }
+struct Comment { id: u64, name: str, body: str }
+struct Person { id: u64, name: str }
+
+@auth
+fn load() -> Board {
+    Board {
+        columns: Db.all("SELECT id, name, color, most, is_done FROM columns ORDER BY position", ()),
+        tasks: Db.all("""
+            SELECT t.id, t.column_id, t.title, t.about, t.priority, t.points, COALESCE(t.user_id, 0) AS user_id,
+                COALESCE(u.name, 'nobody') AS who, COALESCE(u.color, '#64748b') AS color, t.due,
+                t.due <> '' AND t.due < date('now') AS late, (SELECT count(*) FROM comments c WHERE c.task_id = t.id) AS comments
+            FROM tasks t LEFT JOIN users u ON u.id = t.user_id ORDER BY t.position, t.id
+            """, ()),
+    }
+}
+
+fn people() -> Vec<Person> { Db.all("SELECT id, name FROM users ORDER BY name", ()) }
+
+fn changed() -> Board { Live.send("board"); load() }
+
+fn good_title(title: str) -> str fails { Refused } {
+    let t = title.trim()
+    if t == "" || t.len() > 200 { fail Refused { text: "A task has a title of at most 200 characters." } }
+    t.clone()
+}
+fn is_there(id: u64) fails { Refused } {
+    if Db.value<u64>("SELECT id FROM tasks WHERE id = ?", id) is .None { fail Refused { text: "This task is gone.", status: 404 } }
+}
+
+@permission("tasks.edit")
+fn add(column: u64, title: str) -> Board fails { Refused } {
+    let title = good_title(title)?
+    let done = Db.run("""
+        INSERT INTO tasks (column_id, title, position)
+        SELECT id, ?, (SELECT COALESCE(max(position), 0) + 1 FROM tasks WHERE column_id = columns.id) FROM columns WHERE id = ?
+        """, (title, column))
+    if done.changes == 0 { fail Refused { text: "This column is gone.", status: 404 } }
+    changed()
+}
+
+/// Puts a task into a column: in front of another one, or at the end with 0
+@permission("tasks.edit")
+fn move_to(id: u64, column: u64, before: u64) -> Board fails { Refused } {
+    is_there(id)?
+    if Db.value<u64>("SELECT id FROM columns WHERE id = ?", column) is .None { fail Refused { text: "This column is gone.", status: 404 } }
+    let others: Vec<u64> = Db.all("SELECT id FROM tasks WHERE column_id = ? AND id <> ? ORDER BY position, id", (column, id))
+    let order: Vec<u64> = []
+    for other in others {
+        if other == before { order.push(id) }
+        order.push(other)
+    }
+    if !order.contains(id) { order.push(id) }
+    Db.begin()
+    for i in 0..order.len() { Db.run("UPDATE tasks SET column_id = ?, position = ? WHERE id = ?", (column, i + 1, order[i])) }
+    Db.commit()
+    changed()
+}
+
+fn word(p: Priority) -> str { match p { .High => "High", .Medium => "Medium", .Low => "Low" } }
+
+@permission("tasks.edit")
+fn save(form: Task) -> Board fails { Refused } {
+    is_there(form.id)?
+    let title = good_title(form.title)?
+    if form.points > 40 { fail Refused { text: "0 to 40 points, please." } }
+    if form.about.len() > 5000 { fail Refused { text: "This description is too long." } }
+    Db.run("""
+        UPDATE tasks SET title = ?, about = ?, priority = ?, points = ?, due = COALESCE(date(?), ''), user_id = (SELECT id FROM users WHERE id = ?)
+        WHERE id = ?
+        """, (title, form.about, word(form.priority), form.points, form.due, form.user_id, form.id))
+    changed()
+}
+
+@permission("tasks.delete")
+fn remove(id: u64) -> Board fails { Refused } {
+    is_there(id)?
+    Db.begin()
+    Db.run("DELETE FROM comments WHERE task_id = ?", id)
+    Db.run("DELETE FROM tasks WHERE id = ?", id)
+    Db.commit()
+    changed()
+}
+
+@auth
+fn comments(task: u64) -> Vec<Comment> {
+    Db.all("SELECT c.id, u.name, c.body FROM comments c JOIN users u ON u.id = c.user_id WHERE c.task_id = ? ORDER BY c.id", task)
+}
+
+@permission("tasks.edit")
+@rate_limit("30/1m")
+fn say(task: u64, body: str) -> Vec<Comment> fails { Refused } {
+    is_there(task)?
+    let text = body.trim().clone()
+    if text == "" || text.len() > 2000 { fail Refused { text: "A comment has up to 2000 characters." } }
+    Db.run("INSERT INTO comments (task_id, user_id, body) VALUES (?, ?, ?)", (task, app.accounts.me().id, text))
+    Live.send("board")
+    comments(task)
+}
+
+test "a task goes in front of another" {
+    Auth.login(1)
+    let b = move_to(1, 2, 3)?
+    let order: Vec<u64> = []
+    for t in b.tasks { if t.column_id == 2 { order.push(t.id) } }
+    assert order == [1, 3]
+}
+test "what is refused" {
+    let said: Vec<str> = []
+    let _ = add(1, "  ") catch { Refused { text, .. } => { said.push(text); load() } }
+    let _ = add(77, "Tea") catch { Refused { text, .. } => { said.push(text); load() } }
+    let _ = remove(77) catch { Refused { text, .. } => { said.push(text); load() } }
+    assert said.len() == 3
+    assert load().tasks.len() == 5
+}
+test "a comment has a name" {
+    Auth.login(2)
+    let all = say(1, " Tea? ")?
+    assert all.len() == 1 && all[0].name == "Jordan Cruz" && all[0].body == "Tea?"
+}

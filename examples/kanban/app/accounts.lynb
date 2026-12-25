@@ -1,0 +1,41 @@
+/// Who works here, and what each role may.
+namespace app.accounts
+
+struct Account { id: u64, name: str, email: str, role: str, color: str }
+struct Row { id: u64, password_hash: str }
+
+@boot
+fn start() {
+    Auth.permission("tasks.edit", "Tasks", "Add and change tasks")
+    Auth.permission("tasks.delete", "Tasks", "Delete tasks")
+    Auth.permission("reports.see", "Reports", "See the lists in the Admin")
+    Auth.role("admin", "*")
+    Auth.role("lead", "tasks.*")
+    Auth.role("lead", "reports.see")
+    Auth.role("member", "tasks.edit")
+    Live.allow("board", "auth")
+
+    let tables = Db.value<u64>("SELECT count(*) FROM sqlite_master WHERE name = 'users'", ()) ?? 0
+    if tables == 0 { Log.write("There are no tables yet. Run: lynb migrate"); return }
+    let without = Db.value<u64>("SELECT count(*) FROM users WHERE password_hash = ''", ()) ?? 0
+    if without == 0 { return }
+    let password = Env.get("DEMO_PASSWORD")
+    if password == "" {
+        password = Auth.secret(6)
+        Log.write("The password of all accounts is $password. Choose one with DEMO_PASSWORD in .env")
+    }
+    Db.run("UPDATE users SET password_hash = ? WHERE password_hash = ''", Auth.hash(password))
+}
+
+/// Who is signed in; nobody: id 0
+fn me() -> Account { Auth.user<Account>() ?? Account { id: 0, name: "", email: "", role: "", color: "" } }
+
+@rate_limit("10/1m")
+fn sign_in(email: str, password: str) fails { Refused } {
+    let row: Option<Row> = Db.first("SELECT id, password_hash FROM users WHERE email = ?", email.trim().clone())
+    let hash = match row { .Some(r) => r.password_hash.clone(), .None => "" }
+    if !Auth.verify(password, hash) { fail Refused { text: "Wrong address or password." } }
+    if row is .Some(r) { Auth.login(r.id) }
+}
+
+fn sign_out() { Auth.logout() }

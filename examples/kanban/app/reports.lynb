@@ -1,0 +1,36 @@
+/// What runs by itself, and what the Admin shows.
+namespace app.reports
+
+struct Late { id: u64, title: str, due: str, who: str }
+struct Digest { to: str }
+
+@admin(title: "Late tasks", type: "table", group: "Board")
+@permission("reports.see")
+fn late() -> Vec<Late> {
+    Db.all("""
+        SELECT t.id, t.title, t.due, COALESCE(u.name, 'nobody') AS who FROM tasks t JOIN columns c ON c.id = t.column_id LEFT JOIN users u ON u.id = t.user_id
+        WHERE NOT c.is_done AND t.due <> '' AND t.due < date('now') ORDER BY t.due
+        """, ())
+}
+
+/// Each morning at seven: one letter to each lead
+@schedule("0 7 * * *")
+fn morning() {
+    let leads: Vec<str> = Db.all("SELECT email FROM users WHERE role IN ('admin', 'lead')", ())
+    for to in leads { Queue.add("digest", Digest { to }) }
+}
+
+@job("digest")
+fn digest(d: Digest) {
+    let text = ""
+    for t in late() { text.push("${t.due} ${t.title} (${t.who})\n") }
+    if text != "" { Mail.send(d.to, "Tasks that are late", text) }
+}
+
+test "the letter names what is late" {
+    digest(Digest { to: "maya@kanban.example" })
+    let all = lyn.letters()
+    assert all.len() == 1
+    assert all[0].contains("Drag cards between columns (Jordan Cruz)")
+    assert !all[0].contains("Comments")
+}

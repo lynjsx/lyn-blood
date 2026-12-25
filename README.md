@@ -55,7 +55,7 @@ make                          # makes bin/lynb
 ./bin/lynb serve my-app       # http://127.0.0.1:8080
 ```
 
-`examples/board` and `examples/site` are there to try and to read: `./bin/lynb serve examples/board`.
+`examples/board`, `examples/site` and `examples/kanban` (accounts, roles, live pages, jobs) are there to try and to read: `./bin/lynb serve examples/board`.
 
 `./bin/lynb help` names the other commands. The tests need Node.js 22 or newer, for the browser's side:
 
@@ -83,7 +83,7 @@ Works, with tests:
 Not there yet:
 
 - `call`, middleware of an app, gates, migrations in Blood, social sign-in, file uploads
-- a value from the database other than through SQL; PostgreSQL and MySQL are in the server, but nobody tried them from Blood
+- a query builder: the database speaks SQL. PostgreSQL and MySQL are in the server, but nobody tried them from Blood
 - in the browser's code: closures over what the server is asked for, `sort_by`, methods of an app's own types, texts of bytes. Each is a compile error that says so
 - a component kit
 - Linux wasn't tried; Windows doesn't work

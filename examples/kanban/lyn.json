@@ -1,0 +1,8 @@
+{
+    "name": "Kanban",
+    "sources": ["ui", "app"],
+    "navigation": "spa",
+    "database": "database/app.sqlite",
+    "auth": { "table": "users" },
+    "port": 8082
+}

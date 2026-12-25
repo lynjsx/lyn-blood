@@ -28,7 +28,7 @@ fn broken() -> u64 {
     let n: Option<u64> = Db.value("SELECT count(*) FROM nothing_here", ())
     n ?? 0
 }
-fn wrong_form() -> Vec<u64> { Db.all("SELECT id FROM tickets", ()) }
+fn wrong_form() -> Vec<u64> { Db.all("SELECT id, name FROM tickets", ()) }
 fn back() -> u64 {
     Db.begin()
     Db.run("DELETE FROM tickets", ())
@@ -112,6 +112,17 @@ fn office() {
 fn pay() -> bool { Auth.can("orders.see") && !Auth.can("orders.refund") }
 @route("GET", "/api/refund") @permission("orders.refund")
 fn refund() -> bool { true }
+struct One { id: u64 }
+@route("GET", "/api/forms") @public
+fn forms() -> str {
+    let ids: Vec<u64> = Db.all("SELECT id FROM users WHERE id > 70 ORDER BY id", ())
+    let same: Vec<One> = Db.all("SELECT id FROM users WHERE id > 70 ORDER BY id", ())
+    let names: Vec<Option<str>> = Db.all("SELECT name FROM users WHERE id > 70 ORDER BY id", ())
+    let none: Vec<str> = Db.all("SELECT email FROM users WHERE id > 700", ())
+    let first: Option<str> = Db.first("SELECT email FROM users WHERE id = 71", ())
+    let line: Option<str> = Db.first("SELECT 'a' || char(10) || '1[' AS x", ())
+    "\${ids[1]} \${same[1].id} \${names[0].is_none()} \${none.len()} \${first ?? "-"} \${line ?? "-"}"
+}
 @route("GET", "/api/as/{id}") @public
 fn as_other(id: u64) { Auth.login(id) }
 `,
@@ -189,6 +200,7 @@ check(l.out.includes('sign_in') && !l.out.includes('never_called'), 'lynb list s
   const as = async id => (await ask(s, `/api/as/${id}`)).cookie, clerk = await as(71), other = await as(72);
   const at = async (url, cookie) => { const r = await ask(s, url, { cookie }); return [r.status, r.json]; };
   same([await at('/api/pay', clerk), (await at('/api/refund', clerk))[0], (await at('/api/pay', other))[0], (await at('/api/pay', ''))[0]], [[200, true], 403, 403, 401], '@permission: what the role may, and nobody else');
+  same((await ask(s, '/api/forms')).json, '72 72 true 0 clerk@example.com a\n1[', 'one column, as structs and as plain values');
 }
 await s.stop();
 done('db');

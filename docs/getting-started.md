@@ -87,6 +87,8 @@ my-app/
 ```bash
 lynb serve examples/board      # a sprint board: everything in the browser
 lynb serve examples/site       # a tea shop: pages, search, a server call
+lynb migrate examples/kanban   # a board for a team: accounts, roles, live pages, jobs
+lynb serve examples/kanban
 ```
 
 ## Next

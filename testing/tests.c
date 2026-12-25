@@ -102,6 +102,7 @@ static uint64_t ask_db(uint32_t what, const char *p) {
     const char *rest = sql;
     sqlite3_stmt *st = NULL;
     int rows = 0, r = SQLITE_DONE;
+    Text flat = {0};
     again:
     if (sqlite3_prepare_v2(db, rest, -1, &st, &rest) != SQLITE_OK) { free(sql); return failed(sqlite3_errmsg(db)); }
     if (*p == ',') p++;
@@ -128,7 +129,9 @@ static uint64_t ask_db(uint32_t what, const char *p) {
             adds(&answer, i ? "," : "{");
             add_json(&answer, sqlite3_column_name(st, i), strlen(sqlite3_column_name(st, i)));
             adds(&answer, ":");
+            const size_t at = answer.n;
             one_value(st, i);
+            if (sqlite3_column_count(st) == 1) { adds(&flat, rows > 1 ? "," : "1["); add(&flat, answer.p + at, answer.n - at); }
         }
         adds(&answer, "}");
     }
@@ -139,6 +142,13 @@ static uint64_t ask_db(uint32_t what, const char *p) {
     if (what == 11) { char b[80]; snprintf(b, sizeof(b), "%d,%lld", sqlite3_changes(db), (long long)sqlite3_last_insert_rowid(db)); adds(&answer, b); }
     adds(&answer, "]");
     free(sql);
+    if (flat.n) { /* one column: as plain values, too */
+        adds(&flat, "]\n");
+        add(&flat, answer.p, answer.n);
+        answer.n = 0;
+        add(&answer, flat.p, flat.n);
+        free(flat.p);
+    }
     return answer.n;
 }
 
@@ -183,6 +193,7 @@ uint64_t lynt_ask(uint32_t what, const uint8_t *in, size_t n) {
         case 43: r = say("false"); break;
         case 44: { char h[600]; snprintf(h, sizeof(h), "test:%s", a); r = say_text(h); break; }
         case 45: { char *h = a_text(&p); r = say(strncmp(h, "test:", 5) == 0 && strcmp(h + 5, a) == 0 ? "true" : "false"); free(h); break; }
+        case 49: { static unsigned made; snprintf(b, sizeof(b), "secret%u", ++made); r = say_text(b); break; }
         case 47: r = say(""); break;
         case 48: r = say(account ? "true" : "false"); break;
         case 50: case 60: case 81: k = find(area, a, 0); r = say(k && k->value ? k->value : "null"); break;
