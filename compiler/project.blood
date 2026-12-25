@@ -1,0 +1,453 @@
+namespace lynbc
+
+@derive(Copy, Eq)
+pub enum D { Fn, Struct, Enum, Const, Service, Other }
+
+/// `@auth("admin", role: "x")` above a function. The arguments are JSON.
+pub struct Mark { name: str, args: Vec<str>, keys: Vec<(str, str)>, at: u64, end: u64 }
+pub struct Param { name: str, ty: str, at: u64, end: u64, first: u64, cut: u64 } // first: its value when none is given; from `cut` to `end` Blood doesn't see it
+pub struct Field { name: str, ty: str, at: u64 }
+pub struct Kind { name: str, fields: Vec<Field>, named: bool }
+
+pub struct Decl {
+    k: D
+    name: str            // order_tickets, Ticket, Ticket.total
+    full: str            // ui.pages.order_tickets
+    file: u64
+    at: u64              // with its attributes
+    end: u64
+    name_at: u64
+    marks: Vec<Mark>
+    params: Vec<Param>
+    params_at: u64       // behind the (
+    params_end: u64      // the )
+    ret: str
+    ret_at: u64
+    ret_end: u64
+    needs: Vec<str>
+    needs_at: u64        // behind its {, 0: there is none
+    fails: Vec<str>
+    fails_at: u64
+    head_end: u64        // the { of the body
+    body: u64            // its node, 0: Lyn couldn't read it (then it can run on the server only)
+    fields: Vec<Field>
+    kinds: Vec<Kind>
+    generic: bool
+    comp: bool
+    doc: str
+    // worked out later
+    used: bool           // the browser's code calls it
+    callers: Vec<str>
+    wants: Vec<str>      // services of Lyn that it needs
+    risks: Vec<str>      // failures of Lyn that it may end with
+}
+
+pub struct File {
+    path: str
+    rel: str
+    ns: str
+    ns_at: u64           // where its namespace line ends; 0: it has none
+    lyn: bool
+    p: Parser
+}
+
+pub struct Project {
+    files: Vec<File>
+    decls: Vec<Decl>
+    by_name: Map<str, u64>
+    problems: Vec<Problem>
+    alone: bool
+}
+
+pub fn Project.new() -> Project { Project { files: [], decls: [], by_name: Map.new(), problems: [], alone: false } }
+
+pub fn Project.find(pr: Project, full: str) -> Option<u64> { pr.by_name.get_cloned(full) }
+
+pub fn Project.trouble(mut pr: Project, file: u64, w: Wrong, code: str) {
+    pr.problems.push(Problem { file, at: w.at, end: w.end, code: code.clone(), text: w.text.clone() })
+}
+
+/// The folders of a file as a namespace: ui/pages/shop/Index.lynb is ui.pages.shop
+fn folder_ns(rel: str) -> str {
+    let parts = rel.split("/")
+    let out: str = ""
+    for i in 0..parts.len() {
+        if i + 1 == parts.len() { break }
+        if out != "" { out.push(".") }
+        let b = std.bytes.Bytes.new()
+        for j in 0..parts[i].len() { let c = parts[i].byte(j); b.push_byte(if is_word(c) { c } else { '_' }) }
+        out.push(b.to_str() ?? "_")
+    }
+    if out == "" { "app" } else { out }
+}
+
+pub fn Project.add_file(mut pr: Project, path: str, rel: str, src: str) {
+    let lyn = !rel.ends_with(".blood")
+    let f = File { path: path.clone(), rel: rel.clone(), ns: folder_ns(rel), ns_at: 0, lyn, p: Parser.new(src) }
+    let i = pr.files.len()
+    pr.files.push(move f)
+    if (try pr.read(i)).err() is .Some(w) { pr.trouble(i, w, "SYNTAX") }
+}
+
+fn Project.read(mut pr: Project, i: u64) fails { Wrong } {
+    let found: Vec<Decl> = []
+    let ns = pr.files[i].ns.clone()
+    let ns_at: u64 = 0
+    pr.files[i].p.items(i, mut ns, mut ns_at, mut found)?
+    pr.files[i].ns = ns
+    pr.files[i].ns_at = ns_at
+    for d in move found { pr.decls.push(move d) }
+}
+
+fn Parser.items(mut p: Parser, file: u64, mut ns: str, mut ns_at: u64, mut found: Vec<Decl>) fails { Wrong } {
+    p.go(0)?
+    while !(p.t.k is .End) {
+        let at = p.t.at
+        if p.on("namespace") {
+            p.next()?
+            let s = p.t.at
+            while p.t.k is .Name { p.next()?; if !p.take(".")? { break } }
+            ns = p.src[s..p.last].clone()
+            ns_at = p.last
+            continue
+        }
+        let marks: Vec<Mark> = []
+        while p.on("@") { marks.push(p.mark()?) }
+        while p.on("pub") || p.on("priv") || p.on("linear") || p.on("extern") { p.next()? }
+        let doc = doc_above(p.src, at)
+        if p.on("fn") {
+            let d = p.function(file, ns, at)?
+            d.marks = marks
+            d.doc = doc
+            found.push(move d)
+        } else if p.on("struct") || p.on("enum") {
+            let d = p.type_(file, ns, at)?
+            d.marks = marks
+            d.doc = doc
+            found.push(move d)
+        } else if p.on("const") {
+            p.next()?
+            let d = empty_decl(D.Const, file, at)
+            d.name = p.src[p.t.at..p.t.end].clone()
+            d.full = "$ns.${d.name}"
+            d.name_at = p.t.at
+            p.next()?
+            if p.take(":")? { let s = p.t.at; p.skip_type()?; d.ret = p.src[s..p.last].clone() }
+            p.want("=", " in a const")?
+            d.body = p.expr(0)?
+            d.end = p.last
+            found.push(move d)
+        } else if p.t.k is .Name {
+            // service, layer, trait, impl, test, bundle, type: Blood's own business
+            p.next()?
+            while !(p.t.k is .End) && !p.on("{") && !p.t.line { p.next()? }
+            if p.on("{") { p.over()? }
+        } else { fail p.wrong("${p.src[p.t.at..p.t.end]} isn't expected here: at the top of a file stand fn, struct, enum and their like") }
+    }
+}
+
+/// From a { to behind its }
+fn Parser.over(mut p: Parser) fails { Wrong } {
+    let depth: u64 = 0
+    let at = p.t.at
+    while true {
+        if p.t.k is .End { fail Wrong { at, end: at + 1, text: "This { has no }" } }
+        if p.on("{") { depth += 1 }
+        if p.on("}") { depth -= 1; if depth == 0 { p.next()?; return } }
+        p.next()?
+    }
+}
+
+fn doc_above(src: str, at: u64) -> str {
+    let end = at
+    let lines: Vec<str> = []
+    while end > 0 {
+        let e = end - 1
+        while e > 0 && src.byte(e) != '\n' { e -= 1 }
+        if src.byte(e) != '\n' { break }
+        let s = e
+        while s > 0 && src.byte(s - 1) != '\n' { s -= 1 }
+        let l = trim_left(src[s..e])
+        if !l.starts_with("///") { break }
+        lines.push(trim_left(l[3..]))
+        end = s
+    }
+    lines.reverse()
+    std.text.join(lines, " ")
+}
+
+pub fn empty_decl(k: D, file: u64, at: u64) -> Decl {
+    Decl { k, name: "", full: "", file, at, end: at, name_at: at, marks: [], params: [], params_at: 0, params_end: 0, ret: "()", ret_at: 0, ret_end: 0, needs: [], needs_at: 0, fails: [], fails_at: 0, head_end: 0, body: 0, fields: [], kinds: [], generic: false, comp: false, doc: "", used: false, callers: [], wants: [], risks: [] }
+}
+
+fn Parser.mark(mut p: Parser) -> Mark fails { Wrong } {
+    let at = p.t.at
+    p.next()?
+    let m = Mark { name: p.src[p.t.at..p.t.end].clone(), args: [], keys: [], at, end: p.t.end }
+    p.next()?
+    if p.on("(") && !p.t.gap {
+        p.next()?
+        while !p.on(")") {
+            let key: str = ""
+            if p.t.k is .Name && p.then(":") { key = p.src[p.t.at..p.t.end].clone(); p.next()?; p.next()? }
+            let v = p.json_value()?
+            if key == "" { m.args.push(v) } else { m.keys.push((key, v)) }
+            if !p.take(",")? { break }
+        }
+        m.end = p.t.end
+        p.want(")", " after the values of @${m.name}")?
+    }
+    m
+}
+fn Parser.json_value(mut p: Parser) -> str fails { Wrong } {
+    let n = p.expr(0)?
+    let q = p.nodes[n]
+    let out: str = ""
+    if q.k is .Text && q.n <= 1 && !q.flag { json_text(if q.n == 1 { p.texts[p.nodes[p.kid(q, 0)].a] } else { "" }, mut out); return out }
+    if q.k is .Int || q.k is .Bool || q.k is .Float { return p.text(q) }
+    if q.k is .Name || q.k is .Variant || q.k is .Field { json_text(p.word(q), mut out); return out }
+    // other attributes are Blood's own: @derive(..), @tag(..)
+    json_text(p.text(q), mut out)
+    out
+}
+
+fn Parser.function(mut p: Parser, file: u64, ns: str, at: u64) -> Decl fails { Wrong } {
+    p.next()?
+    let d = empty_decl(D.Fn, file, at)
+    d.name_at = p.t.at
+    p.next()?
+    while p.on(".") { p.next()?; p.next()? }
+    d.name = p.src[d.name_at..p.last].clone()
+    d.full = "$ns.${d.name}"
+    if p.on("<") { d.generic = true; while !p.on("(") { if p.t.k is .End { fail p.wrong("( is expected here") }; p.next()? } }
+    p.want("(", " after the name of a function")?
+    d.params_at = p.last
+    while !p.on(")") {
+        if p.on("mut") || p.on("move") || p.on("view") || p.on("@") { if p.on("@") { p.next()? }; p.next()?; continue }
+        if !(p.t.k is .Name) { fail p.wrong("The name of a parameter is expected here") }
+        let s = p.t
+        p.next()?
+        p.want(":", " after the name of a parameter")?
+        let x = p.t.at
+        p.skip_type()?
+        let q = Param { name: p.src[s.at..s.end].clone(), ty: p.src[x..p.last].clone(), at: s.at, end: p.last, first: 0, cut: p.last }
+        if p.take("=")? { q.first = p.expr(0)?; q.end = p.last }
+        d.params.push(move q)
+        if !p.take(",")? { break }
+    }
+    d.params_end = p.t.at
+    p.want(")", " after the parameters")?
+    d.ret_at = p.last
+    d.ret_end = p.last
+    if p.take("->")? {
+        let s = p.t.at
+        p.skip_type()?
+        d.ret = p.src[s..p.last].clone()
+        d.ret_end = p.last
+    }
+    while p.on("needs") || p.on("fails") || p.on("requires") || p.on("ensures") || p.on("from") {
+        let needs = p.on("needs")
+        let fails_ = p.on("fails")
+        p.next()?
+        if needs || fails_ {
+            p.want("{", "")?
+            let open = p.last
+            let l: Vec<str> = []
+            while !p.on("}") { let s = p.t.at; p.skip_type()?; l.push(p.src[s..p.last].clone()); if !p.take(",")? { break } }
+            p.want("}", "")?
+            if needs { d.needs = l; d.needs_at = open } else { d.fails = l; d.fails_at = open }
+        } else if p.on("{") { p.over()? } else { let was = p.plain; p.plain = true; let _ = p.expr(0)?; p.plain = was }
+    }
+    d.head_end = p.t.at
+    let last = d.ret.split(".")
+    d.comp = last.len() > 0 && last[last.len() - 1] == "Node" && is_upper(byte_at(d.name, 0)) && !d.name.contains(".")
+    if !p.on("{") { d.end = p.last; return d } // a function of a service
+    if d.comp { d.body = p.block()?; d.end = p.last; return d }
+    // what Lyn can't read of an ordinary function runs on the server; Blood says what is wrong with it
+    let i = p.t.at
+    d.body = p.block() catch { Wrong { .. } => { p.go(i)?; p.plain = false; p.over()?; 0 } }
+    d.end = p.last
+    d
+}
+
+fn Parser.type_(mut p: Parser, file: u64, ns: str, at: u64) -> Decl fails { Wrong } {
+    let enum_ = p.on("enum")
+    p.next()?
+    let d = empty_decl(if enum_ { D.Enum } else { D.Struct }, file, at)
+    d.name_at = p.t.at
+    d.name = p.src[p.t.at..p.t.end].clone()
+    d.full = "$ns.${d.name}"
+    p.next()?
+    if p.on("<") { d.generic = true; while !p.on("{") && !(p.t.k is .End) { p.next()? } }
+    d.head_end = p.t.at
+    p.want("{", " after the name of a type")?
+    while !p.on("}") {
+        if p.take(",")? { continue }
+        while p.on("@") { let _ = p.mark()? }
+        while p.on("pub") || p.on("priv") { p.next()? }
+        if !(p.t.k is .Name) { fail p.wrong("A name is expected here") }
+        let s = p.t
+        p.next()?
+        if !enum_ {
+            p.want(":", " after the name of a field")?
+            let x = p.t.at
+            p.skip_type()?
+            d.fields.push(Field { name: p.src[s.at..s.end].clone(), ty: p.src[x..p.last].clone(), at: s.at })
+            if p.take("=")? { let _ = p.expr(0)? }
+            continue
+        }
+        let k = Kind { name: p.src[s.at..s.end].clone(), fields: [], named: false }
+        if p.take("(")? {
+            let i: u64 = 0
+            while !p.on(")") { let x = p.t.at; p.skip_type()?; k.fields.push(Field { name: "$i", ty: p.src[x..p.last].clone(), at: x }); i += 1; if !p.take(",")? { break } }
+            p.want(")", "")?
+        } else if p.take("{")? {
+            k.named = true
+            while !p.on("}") {
+                if p.take(",")? { continue }
+                let q = p.t
+                p.next()?
+                p.want(":", " after the name of a field")?
+                let x = p.t.at
+                p.skip_type()?
+                k.fields.push(Field { name: p.src[q.at..q.end].clone(), ty: p.src[x..p.last].clone(), at: q.at })
+                if p.take("=")? { let _ = p.expr(0)? }
+            }
+            p.next()?
+        } else if p.take("=")? { let _ = p.expr(0)? }
+        d.kinds.push(move k)
+    }
+    p.next()?
+    d.end = p.last
+    d
+}
+
+// ---------------- types ----------------
+
+/// The names of Lyn that stand bare in a .lynb file
+pub const OURS: [str; 22] = ["Node", "Handler", "Db", "Row", "DbError", "Page", "Auth", "User", "Session", "Request", "Cache", "Mail", "Queue", "Storage", "Http", "Live", "Service", "Refused", "Value", "Upload", "Event", "Log"]
+priv const BUILT_IN: [str; 24] = ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "bool", "str", "Vec", "Option", "Map", "Set", "Result", "Box", "view", "fn", "mut", "move", "NotFound", "Ordering"]
+
+pub fn has(l: [str], s: str) -> bool { for x in l { if x == s { return true } }; false }
+
+/// A type as it is written in a namespace -> its one name everywhere: Vec<Ticket> is Vec<ui.pages.Ticket>
+pub fn Project.type_name(pr: Project, ns: str, ty: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < ty.len() {
+        let c = ty.byte(i)
+        if is_space(c) { i += 1; continue }
+        if !(is_word(c)) || is_digit(c) { out.push(ty[i..(i + 1)]); i += 1; continue }
+        let s = i
+        while is_word(byte_at(ty, i)) || (byte_at(ty, i) == '.' && is_word(byte_at(ty, i + 1))) { i += 1 }
+        let name = ty[s..i].clone()
+        if name == "view" { continue }
+        out.push(pr.type_full(ns, name))
+    }
+    out
+}
+fn Project.type_full(pr: Project, ns: str, name: str) -> str {
+    if has(BUILT_IN, name) { return name.clone() }
+    let here = "$ns.$name"
+    if pr.by_name.contains(here) { return here }
+    if pr.by_name.contains(name) { return name.clone() }
+    if has(OURS, name) { return "lyn.$name" }
+    name.clone()
+}
+
+/// The parts between the outer < and > of a type
+pub fn type_args(ty: str) -> Vec<str> {
+    let l: Vec<str> = []
+    let a = ty.find("<") catch { _ => return l }
+    let depth: u64 = 0
+    let from = a + 1
+    for i in (a + 1)..ty.len() {
+        let c = ty.byte(i)
+        if c == '<' || c == '(' || c == '[' { depth += 1 }
+        else if (c == '>' || c == ')' || c == ']') && depth > 0 { depth -= 1 }
+        else if c == ',' && depth == 0 { l.push(ty[from..i].clone()); from = i + 1 }
+        else if c == '>' { l.push(ty[from..i].clone()); return l }
+    }
+    l
+}
+pub fn elem_of(ty: str) -> str {
+    if ty.starts_with("[") { return ty[1..(ty.len() - 1)].clone() }
+    let l = type_args(ty)
+    if l.len() > 0 { l[l.len() - 1].clone() } else { "" }
+}
+pub fn is_vec(ty: str) -> bool { ty.starts_with("Vec<") || ty.starts_with("[") }
+pub fn is_option(ty: str) -> bool { ty.starts_with("Option<") }
+pub fn is_int(ty: str) -> bool { has(["u64", "i64", "u32", "i32", "u8", "u16", "i8", "i16"], ty) }
+pub fn is_float(ty: str) -> bool { ty == "f64" }
+/// Values that are copied by themselves
+pub fn is_plain(ty: str) -> bool { is_int(ty) || is_float(ty) || ty == "bool" || ty == "str" }
+
+/// Every name that is declared gets its place, and every type its one name
+pub fn Project.settle(mut pr: Project) {
+    let twice: Vec<(u64, u64)> = []
+    for i in 0..pr.decls.len() {
+        let full = pr.decls[i].full.clone()
+        if pr.by_name.get_cloned(full) is .Some(other) { twice.push((i, other)); continue }
+        pr.by_name.insert(full, i)
+    }
+    for t in twice {
+        let d = pr.decls[t.0].name_at
+        let name = pr.decls[t.0].name.clone()
+        let there = pr.files[pr.decls[t.1].file].rel.clone()
+        pr.trouble(pr.decls[t.0].file, Wrong { at: d, end: d + name.len(), text: "$name is there twice in this folder: also in $there. Give one of them another name, or a namespace line of its own" }, "TWICE")
+    }
+    for i in 0..pr.decls.len() {
+        let ns = pr.files[pr.decls[i].file].ns.clone()
+        for j in 0..pr.decls[i].params.len() { let t = pr.type_name(ns, pr.decls[i].params[j].ty); pr.decls[i].params[j].ty = t }
+        for j in 0..pr.decls[i].fields.len() { let t = pr.type_name(ns, pr.decls[i].fields[j].ty); pr.decls[i].fields[j].ty = t }
+        for j in 0..pr.decls[i].kinds.len() { for k in 0..pr.decls[i].kinds[j].fields.len() { let t = pr.type_name(ns, pr.decls[i].kinds[j].fields[k].ty); pr.decls[i].kinds[j].fields[k].ty = t } }
+        let t = pr.type_name(ns, pr.decls[i].ret)
+        pr.decls[i].ret = t
+    }
+}
+
+/// The function or component that a name means in a namespace
+pub fn Project.lookup(pr: Project, ns: str, name: str) -> Option<u64> {
+    if pr.by_name.get_cloned("$ns.$name") is .Some(i) { return .Some(i) }
+    pr.by_name.get_cloned(name)
+}
+/// A component's tag: in this folder, by its full name, or the only one of that name in the app
+pub fn Project.component(pr: Project, ns: str, tag: str) -> Option<u64> {
+    if pr.lookup(ns, tag) is .Some(i) { if pr.decls[i].comp { return .Some(i) } }
+    let found: Option<u64> = .None
+    let n: u64 = 0
+    for i in 0..pr.decls.len() { if pr.decls[i].comp && pr.decls[i].name == tag { n += 1; found = .Some(i) } }
+    if n == 1 { found } else { .None }
+}
+
+pub fn Decl.mark(d: Decl, name: str) -> Option<u64> {
+    for i in 0..d.marks.len() { if d.marks[i].name == name { return .Some(i) } }
+    .None
+}
+
+pub fn json_text(s: str, mut out: str) {
+    out.push("\"")
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 32 && c != '"' && c != '\\' { continue }
+        out.push(s[from..i])
+        from = i + 1
+        if c == '"' { out.push("\\\"") } else if c == '\\' { out.push("\\\\") } else if c == '\n' { out.push("\\n") } else if c == '\r' { out.push("\\r") } else if c == '\t' { out.push("\\t") }
+        else { let d = (c % 16).to_u64(); out.push(if c >= 16 { r"\u001" } else { r"\u000" }); out.push("0123456789abcdef"[d..(d + 1)]) }
+    }
+    out.push(s[from..])
+    out.push("\"")
+}
+pub fn quoted(s: str) -> str { let o: str = ""; json_text(s, mut o); o }
+/// As text in JavaScript that may stand inside of a <script>
+pub fn js_text(s: str) -> str { quoted(s).replace("</", "<\\/").replace("<!--", "<\\!--").replace("\u{2028}", "\\u2028").replace("\u{2029}", "\\u2029") }
+
+/// Line and column of a place, both from 1 on; the column counts bytes, as Blood does
+pub fn line_of(src: str, at: u64) -> (u64, u64) {
+    let line: u64 = 1
+    let from: u64 = 0
+    let stop = if at < src.len() { at } else { src.len() }
+    for i in 0..stop { if src.byte(i) == '\n' { line += 1; from = i + 1 } }
+    (line, stop - from + 1)
+}

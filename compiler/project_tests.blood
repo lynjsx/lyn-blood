@@ -1,0 +1,19 @@
+namespace lynbc
+test "declarations" {
+    let pr = Project.new()
+    pr.add_file("/a/ui/pages/T.lynb", "ui/pages/T.lynb", """
+struct Ticket { id: u64, name: str }
+enum Way { Bus, Car { seats: u64 }, Other(str) }
+/// Says it
+@auth("admin", n: 5)
+fn order(a: Vec<Ticket>, b: Option<u64>) -> str needs { Db } fails { DbError } { "x}" }
+fn T(sort: str = "name") -> Node { return (<p>Don't {sort}</p>) }
+""")
+    pr.settle()
+    assert pr.problems.len() == 0
+    let d = pr.decls[pr.find("ui.pages.order") ?? 99]
+    assert d.params[0].ty == "Vec<ui.pages.Ticket>" && d.needs[0] == "Db" && d.marks[0].args[0] == "\"admin\"" && d.doc == "Says it"
+    let t = pr.decls[pr.find("ui.pages.T") ?? 99]
+    assert t.comp && t.params[0].first != 0 && t.ret == "lyn.Node"
+    assert pr.decls[1].kinds[1].fields[0].name == "seats"
+}
