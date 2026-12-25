@@ -340,61 +340,6 @@ static int make(const Args *a) {
     return ok ? 0 : 1;
 }
 
-static bool has_page(const LynApp *app, const char *path) {
-    for (size_t i = 0; i < lyn_arr_len(app->routes); i++) if (strcmp(lyn_obj_get_str(lyn_arr_get(app->routes, i), "path", ""), path) == 0) return true;
-    return false;
-}
-
-static int make_crud(const Args *a) {
-    LynBuf fields;
-    lynbuf_init(&fields);
-    lynbuf_puts(&fields, flag(a, "--fields") ? value_of(a, "--fields") : "");
-    Args rest = *a; /* the words without the fields: the model and the folder */
-    rest.words = 0;
-    for (int i = 0; i < a->words; i++) {
-        if (i && strchr(a->word[i], ':')) lynbuf_appendf(&fields, "%s%s", fields.len ? "," : "", a->word[i]);
-        else if (rest.words < 2) rest.word[rest.words++] = a->word[i];
-        else { lynbuf_free(&fields); return usage(a); }
-    }
-    if (!rest.words || (flag(a, "--auth") && flag(a, "--public"))) { lynbuf_free(&fields); return usage(a); }
-    LynApp *app = open_app(&rest, 1);
-    if (!app) { lynbuf_free(&fields); return 1; }
-    LynVal *b = lyn_obj();
-    lyn_obj_set_str(b, "model", rest.word[0]);
-    lyn_obj_set_str(b, "fields", fields.data);
-    lyn_obj_set_bool(b, "virtual", flag(a, "--virtual"));
-    lyn_obj_set_bool(b, "force", flag(a, "--force"));
-    lyn_obj_set_bool(b, "auth", !flag(a, "--public"));
-    lyn_obj_set_bool(b, "public", flag(a, "--public"));
-    lyn_obj_set_bool(b, "cli", true);
-    LynVal *made = lyn_make_crud(app, b);
-    bool ok = lyn_obj_get_bool(made, "ok", false);
-    if (!ok) fprintf(stderr, "%s\n", lyn_obj_get_str(made, "error", "The page can't be made"));
-    else {
-        const char *who = lyn_obj_get_str(made, "access", ""), *route = lyn_obj_get_str(made, "route", ""), *mig = lyn_obj_get_str(made, "migration", "");
-        int port = app->paths->port;
-        char *tool = lyn_command_name();
-        printf("Made %s%s%s\n\nNext:\n\n", lyn_obj_get_str(made, "path", ""), *mig ? " and " : "", mig);
-        if (*mig) printf("  %s migrate\n", tool);
-        printf("  %s serve\n\nand open http://127.0.0.1:%d%s\n", tool, port, route);
-        if (*who == 'p') puts("Everybody may open it, add rows and delete them (--public).");
-        else {
-            bool admin = strcmp(who, "admin") == 0;
-            printf("%s may open it, add rows and delete them. --public opens it to everybody.\n", admin ? "It shows the accounts, so only one with the role admin" : "Who is signed in");
-            if (!has_page(app, "/login")) puts("This app has no page /login, so nobody can sign in yet. docs/auth.md shows how to add it, or make this page again with --public --force.");
-            else if (has_page(app, "/register")) printf("Sign up at http://127.0.0.1:%d/register\n", port);
-            else printf("Sign in at http://127.0.0.1:%d/login\n", port);
-            if (admin) printf("Then give yourself the role, in Studio's Database tab (http://127.0.0.1:%d/_lyn/studio) with \"Allow write queries\":\n  UPDATE %s SET role = 'admin' WHERE email = 'you@example.com'\n", port, lyn_obj_get_str(made, "table", ""));
-        }
-        free(tool);
-    }
-    lyn_free(made);
-    lyn_free(b);
-    lyn_app_free(app);
-    lynbuf_free(&fields);
-    return ok ? 0 : 1;
-}
-
 static int failed_jobs(LynApp *app) {
     if (lyn_db_in_memory(app->db)) { fprintf(stderr, "This app keeps its database in memory, so no other process can see its jobs\n"); return 1; }
     LynVal *all = lyn_db_query(app->db, "SELECT id, type, attempts, CASE WHEN failure <> '' THEN failure ELSE last_error END AS why FROM lyn_jobs WHERE status = 'dead' ORDER BY id DESC LIMIT 200", NULL);
@@ -411,7 +356,6 @@ static int failed_jobs(LynApp *app) {
 
 int lynb_main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN); /* a mail server or Redis that hangs up is an error of that call, not the end of the program */
-    if (argc == 3 && strcmp(argv[1], "studio:demo") == 0) return lyn_studio_print_demo(argv[2]); /* for Studio only */
     if (argc == 5 && strcmp(argv[1], "schedule:run") == 0 && strcmp(argv[4], "--studio") == 0) return lyn_schedule_run(argv[3], argv[2], 3); /* the same */
     if (argc == 5 && strcmp(argv[1], "test") == 0 && strcmp(argv[3], "--one") == 0) return lyn_test_one(argv[2], (size_t)strtoul(argv[4], NULL, 10), 3); /* for `lynb test` */
     Args given, *a = &given;
@@ -424,7 +368,6 @@ int lynb_main(int argc, char **argv) {
     if (strcmp(cmd, "list") == 0) return list(a);
     if (strcmp(cmd, "ui:add") == 0) return ui_add(a);
     if (strncmp(cmd, "migrate", 7) == 0) return migrate(a);
-    if (strcmp(cmd, "make:crud") == 0) return make_crud(a);
     if (strncmp(cmd, "make:", 5) == 0) return make(a);
     if (strcmp(cmd, "compile") == 0) {
         if (!a->words) return usage(a);

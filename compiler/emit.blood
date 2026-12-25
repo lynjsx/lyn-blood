@@ -135,7 +135,17 @@ fn Project.function_code(pr: Project, d: u64, mut o: Out) fails { Wrong } {
     }
     if q.needs_at != 0 { let e = q.needs_at; while byte_at(p.src, e) != '}' { e += 1 }; ours_in(pr, ns, p.src, q.needs_at, e, mut l) }
     if q.fails_at != 0 { let e = q.fails_at; while byte_at(p.src, e) != '}' { e += 1 }; ours_in(pr, ns, p.src, q.fails_at, e, mut l) }
-    if !q.comp { pr.names(q.file, q.head_end, q.end, mut l) }
+    if !q.comp {
+        if q.body != 0 && !q.generic {
+            let cx = Cx.new(pr, d, true)
+            cx.depth = 1
+            if (try cx.begin(pr)).ok() is .Some(_) {
+                if q.ret != "()" { cx.kept(pr, q.body, mut l) } else { cx.dropped(pr, q.body, mut l) }
+                cx.lends(pr, q.body, q.ret != "()", mut l)
+            }
+        }
+        pr.names(q.file, q.head_end, q.end, mut l)
+    }
     l = sorted(l)
     let from = q.at
     let stop = if q.comp { q.head_end + 1 } else { q.end }
@@ -399,3 +409,63 @@ fn Project.main_file(mut pr: Project, mut w: Wires) -> str {
     s
 }
 fn Project.simple(pr: Project, d: u64) -> bool { for k in pr.decls[d].kinds { if k.fields.len() > 0 { return false } }; true }
+
+// ---- what nobody has to write in a function of a .lynb file: .clone() where a value is kept that belongs to somebody else ----
+
+/// A value that is put somewhere to stay: a field, a list, an answer
+fn Cx.kept(cx: Cx, pr: Project, i: u64, mut l: Vec<(u64, u64, str)>) {
+    let p = pr.files[cx.file].p
+    let n = p.nodes[i]
+    match n.k {
+        .Label => {
+            if p.nodes[n.a].at != n.at { cx.kept(pr, n.a, mut l) }
+            else if cx.lent(pr, n.a) { l.push((n.end, n.end, ": ${p.src[n.at..n.end]}.clone()")) } // Row { name }
+        }
+        .Name | .Field | .Index => { if cx.lent(pr, i) { l.push((n.end, n.end, ".clone()")) } }
+        .If => { if n.c != 0 { cx.kept(pr, n.b, mut l); cx.kept(pr, n.c, mut l) } }
+        .Block => { if n.n > 0 { cx.kept(pr, p.kids[n.list + n.n - 1], mut l) } }
+        .Match => { for j in 0..n.n { cx.kept(pr, p.nodes[p.kids[n.list + j]].c, mut l) } }
+        _ => {}
+    }
+}
+fn Cx.lent(cx: Cx, pr: Project, i: u64) -> bool {
+    let p = pr.files[cx.file].p
+    let k = i
+    while p.nodes[k].k is .Field || p.nodes[k].k is .Index { k = p.nodes[k].a }
+    if cx.var_of(pr, k) is .Some(v) {
+        let ty = cx.ty(pr, i)
+        let copy = ty == "str" || is_vec(ty) || is_option(ty)
+        if pr.find(ty) is .Some(d) { copy = (pr.decls[d].k is .Struct || pr.decls[d].k is .Enum) && !pr.decls[d].generic }
+        if !copy { return false }
+        if k != i || cx.vars[v].what is .Param || cx.vars[v].what is .Arg { return true }
+        // a name of a for, an `is` or a match belongs to what it was taken from
+        let at = cx.vars[v].from
+        while is_space(byte_at(p.src, at)) { at += 1 }
+        return p.src[at..].starts_with("{") || p.src[at..].starts_with("=>")
+    }
+    false
+}
+fn Cx.lends(cx: Cx, pr: Project, i: u64, gives: bool, mut l: Vec<(u64, u64, str)>) {
+    let p = pr.files[cx.file].p
+    let n = p.nodes[i]
+    match n.k {
+        .Struct | .List | .Tuple | .Variant => { for j in 0..n.n { cx.kept(pr, p.kids[n.list + j], mut l) } }
+        .Assign => { if p.src[n.s..n.e] == "=" { cx.kept(pr, n.b, mut l) } }
+        .Return => { if gives && n.a != 0 { cx.kept(pr, n.a, mut l) } }
+        .Closure => { cx.kept(pr, n.a, mut l) }
+        .Call => { let f = p.nodes[n.a]; if f.k is .Field && has(["push", "insert"], p.src[f.s..f.e]) && is_vec(cx.ty(pr, f.a)) { for j in 0..n.n { cx.kept(pr, p.kids[n.list + j], mut l) } } }
+        _ => {}
+    }
+    for k in below(p, i) { cx.lends(pr, k, gives && !(n.k is .Closure), mut l) }
+}
+/// The answer of the last line of a function that gives nothing back: Db.run(...)
+fn Cx.dropped(cx: Cx, pr: Project, i: u64, mut l: Vec<(u64, u64, str)>) {
+    let p = pr.files[cx.file].p
+    let n = p.nodes[i]
+    match n.k {
+        .Block => { if n.n > 0 { cx.dropped(pr, p.kids[n.list + n.n - 1], mut l) } }
+        .If => { cx.dropped(pr, n.b, mut l); if n.c != 0 { cx.dropped(pr, n.c, mut l) } }
+        .Call | .Question => l.push((n.at, n.at, "let _ = "))
+        _ => {}
+    }
+}

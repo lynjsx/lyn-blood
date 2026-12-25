@@ -512,7 +512,7 @@ static void find_pages(Pages *app, const char *pages_dir, const char *file, cons
             add_route(app, cm, path, errors);
         } else if (lyn_obj_has(anns, "Middleware")) {
             char msg[400];
-            snprintf(msg, sizeof(msg), "@(middleware) runs around pages, server functions and endpoints, and %.200s is a component of a page. Write it above the page", name);
+            snprintf(msg, sizeof(msg), "@middleware runs around pages, server functions and endpoints, and %.200s is a component of a page. Write it above the page", name);
             add_error(errors, "MIDDLEWARE", lyn_obj_get_str(cm, "file", ""), lyn_obj_get_int(cm, "line", 1), msg);
         }
     }

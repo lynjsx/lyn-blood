@@ -1,6 +1,6 @@
 /* Lyn Studio (/_lyn/studio, development only): the page every Lyn port serves (runtime/ui/studio.html, the same file
  * as lyn-php's) and its API, as lyn-php's docs/studio-api.md says. What differs in this port (names, texts and code
- * samples in C) comes from lyn_devtools.c; the UI & Generator tab is in lyn_studio_ui.c. */
+ * samples in C) comes from lyn_devtools.c. This port has no UI & Generator tab yet. */
 #define _POSIX_C_SOURCE 200809L
 #include "lyn_http.h"
 #include "lyn_mesh.h"
@@ -127,19 +127,6 @@ static bool mutation(LynReqCtx *rc, LynHttpResponse *resp) {
     }
     if (!studio_call(rc, resp)) return false;
     if (!lyn_body_is_object(rc->req)) { fail(app, resp, 400, "Send a JSON object"); return false; }
-    return true;
-}
-
-/* A page Studio shows in its own frame, which can't carry a header: the browser must say it is same-origin */
-static bool frame(LynReqCtx *rc, LynHttpResponse *resp) {
-    const LynApp *app = rc->app;
-    const char *site = lyn_http_header(lyn_obj_get(rc->req, "headers"), "Sec-Fetch-Site");
-    if (!site || lyn_strcasecmp(site, "same-origin") != 0) {
-        const char *msg = "Lyn Studio only shows this page inside Studio itself (it needs a browser that sends Sec-Fetch-Site: same-origin).";
-        lyn_http_resp_set_body(resp, 403, "text/plain; charset=utf-8", msg, strlen(msg));
-        return false;
-    }
-    if (lyn_origin_mismatch(rc->req)) { fail(app, resp, 403, "Cross-origin requests to Lyn Studio are not allowed"); return false; }
     return true;
 }
 
@@ -318,14 +305,13 @@ static void api_middlewares(LynApp *app, LynHttpResponse *resp) {
     LynVal *b = lyn_arr(), *rows = lyn_arr();
     builtin(b, "Security headers", "(always on)", "X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Cross-Origin-Opener-Policy, Permissions-Policy on every answer, and HSTS in production");
     builtin(b, "Cross-site check", "(always on)", "A request that changes something and comes from another site (Sec-Fetch-Site, Origin) is refused before any function runs");
-    builtin(b, "@(public)", "@(rpc, public)", "Pages may call this procedure without signing in; an @(rpc) without public, auth or permission doesn't compile");
-    builtin(b, "@(auth)", "@(auth) or @(auth=\"admin\")", "A signed-in account (with that role): pages answer 302 to /login or 401, functions and endpoints 401/403");
-    builtin(b, "@(permission)", "@(permission=\"loans.approve\")", "The signed-in account needs this permission object (roles, groups, deny before allow)");
-    builtin(b, "@(rate_limit)", "@(rate_limit=\"10/60s\")", "At most 10 calls in 60 seconds per address; then 429 with Retry-After");
+    builtin(b, "@auth", "@auth or @auth(\"admin\")", "A signed-in account (with that role): pages answer 302 to /login or 401, functions and endpoints 401/403");
+    builtin(b, "@permission", "@permission(\"loans.approve\")", "The signed-in account needs this permission object (roles, groups, deny before allow)");
+    builtin(b, "@rate_limit", "@rate_limit(\"10/60s\")", "At most 10 calls in 60 seconds per address; then 429 with Retry-After");
     LynVal *own = lyn_mw_list(app, true);
     for (size_t i = 0; i < lyn_arr_len(own); i++) {
         char usage[300];
-        snprintf(usage, sizeof(usage), "@(page, middleware=\"%.250s\")", lyn_as_str(lyn_arr_get(own, i), ""));
+        snprintf(usage, sizeof(usage), "@middleware(\"%.250s\")", lyn_as_str(lyn_arr_get(own, i), ""));
         builtin(b, lyn_as_str(lyn_arr_get(own, i), ""), usage, "A middleware of this app (lyn.middleware)");
     }
     lyn_free(own);
@@ -937,12 +923,6 @@ bool lyn_studio_handle(LynApp *app, LynReqCtx *rc, LynHttpResponse *resp) {
     else if (IS("mail") || IS("mail/message")) { if (studio_call(rc, resp)) lyn_studio_activity(app, rc, a, resp); }
     else if (IS("live/send") || IS("schedules/run") || IS("mail/clear")) { if (mutation(rc, resp)) lyn_studio_activity(app, rc, a, resp); }
     else if (IS("diagnostics")) reply(resp, 200, lyn_project_check(app->root_dir ? app->root_dir : "."));
-    else if (IS("ui/catalog")) lyn_studio_ui(app, rc, a, resp);
-    else if (IS("ui/remote") || IS("ui/remote/preview")) { if (studio_call(rc, resp)) lyn_studio_ui(app, rc, a, resp); }
-    else if (IS("ui/remote/demo")) { if (frame(rc, resp)) lyn_studio_ui(app, rc, a, resp); }
-    else if (IS("ui/remote/install") || IS("ui/add") || IS("ui/crud") || IS("ui/export") || IS("ui/install")) {
-        if (mutation(rc, resp)) lyn_studio_ui(app, rc, a, resp);
-    }
     else fail(app, resp, 404, "Unknown studio endpoint");
 #undef IS
     return true;

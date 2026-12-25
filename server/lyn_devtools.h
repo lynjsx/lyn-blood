@@ -22,7 +22,7 @@ LynVal *lyn_port_admin_text(void);
 /* {sections:[{id, label, icon, keywords, html}]}: the Admin Console's Docs tab */
 LynVal *lyn_port_admin_docs(void);
 
-#define LYN_COMPONENTS_REPO "lynjsx/blood-components"
+#define LYN_COMPONENTS_REPO "" /* there are none yet */
 #define LYN_COMPONENTS_NAMESPACE "components"
 
 /* A shared page (runtime/ui/<file>) with its placeholders filled in one pass: keys[i] becomes vals[i] */
@@ -65,14 +65,6 @@ void lyn_dev_cells(LynVal *rows);
 
 /* Annotations as the source writes them: ["@(auth=\"admin\")", "@(rate_limit=\"10/60s\")"] */
 LynVal *lyn_describe_annotations(const LynVal *anns);
-
-/* Studio's UI & Generator actions (lyn_studio_ui.c), after Studio's guards: ui/catalog, ui/remote, ui/remote/preview,
- * ui/remote/demo, ui/remote/install, ui/add, ui/crud, ui/export, ui/install */
-void lyn_studio_ui(LynApp *app, LynReqCtx *rc, const char *action, LynHttpResponse *resp);
-/* What `lynb studio:demo <dir>` does: Studio starts it for ui/remote/demo */
-int lyn_studio_print_demo(const char *dir);
-/* The server stops: a demo that is being made is stopped, and no other begins */
-void lyn_studio_stop(void);
 
 /* Up to limit accounts, without secrets; [] without a table */
 LynVal *lyn_accounts_list(const LynApp *app, int limit);

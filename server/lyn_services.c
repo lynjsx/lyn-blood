@@ -104,12 +104,11 @@ LynServed lyn_serve_app(LynReqCtx *rc, uint32_t what, const LynVal *a, LynBuf *o
         case 80: { const LynVal *v = lyn_arr_get(a, 1); put_bool(out, v && v->type == LYN_STR && storage_put(text(a, 0), v->u.s.ptr, v->u.s.len)); break; }
         case 81: {
             size_t n = 0;
-            char *s = storage_get(text(a, 0), &n);
+            const char *s = storage_get(text(a, 0), &n); /* (the request lets it go) */
             if (!s) { put(out, NULL); break; }
             LynVal *v = lyn_strn(s, n);
             put(out, v);
             lyn_free(v);
-            free(s);
             break;
         }
         case 82: put_bool(out, storage_del(text(a, 0))); break;

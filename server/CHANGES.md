@@ -6,4 +6,4 @@ The server is the one of Lyn C (`FROM` says which commit), in the form that Lyn 
 - `lyn_compiler.c`: asks the compiler (a library made of `compiler/`), writes the Blood it makes into the cache folder, has Blood build it, and brings Blood's messages back to the lines of the `.lynb` files.
 - `lyn_eval.c`: whole numbers beyond 2^53 come as their digits.
 - `lyn_port.c`, `lyn_lang.h`: names and words of this port.
-- Lyn Studio and Lyn Admin still speak of Odin in some places, and there is no language server yet.
+- `lyn_devtools.c`, `runtime/port/admin-docs.json`: what Lyn Studio and Lyn Admin say of Blood. The parts of Studio that write code (the component kit, pages made from a table) aren't offered.

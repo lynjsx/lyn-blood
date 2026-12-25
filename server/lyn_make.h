@@ -36,9 +36,6 @@ bool lyn_make_model(const LynPaths *p, const char *name, char *out, size_t cap, 
 bool lyn_make_test(const LynPaths *p, const char *name, char *out, size_t cap, char *why, size_t why_cap);
 bool lyn_make_job(const LynPaths *p, const char *name, char *out, size_t cap, char *why, size_t why_cap);
 
-/* A page for a table (lyn_studio_ui.c): what Studio's generator does. b: {model, fields, virtual, auth, public, force};
- * {ok, path, table, route, access: "public"|"auth"|"admin", migration}, or {ok: false, error} */
-LynVal *lyn_make_crud(LynApp *app, const LynVal *b);
 
 #ifdef __cplusplus
 }

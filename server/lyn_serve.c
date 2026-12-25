@@ -198,7 +198,6 @@ static int worker(const char *dir, int listen_fd, int ready, int alive, bool aga
     }
     g_code = code;
     g_stop = 1; /* also when the parent is gone, or a file changed */
-    lyn_studio_stop();
     lyn_worker_stop(jobs);
     lyn_server_stop(srv);
     lyn_share_close(&app->live);
