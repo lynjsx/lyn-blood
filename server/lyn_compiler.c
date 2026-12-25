@@ -18,6 +18,7 @@
 #define LYN_LIB_END "so"
 #endif
 
+#include <sys/file.h>
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
@@ -320,8 +321,21 @@ static void sweep(const char *dir, const LynVal *names) {
 static const char PACKAGE[] =
     "Package {\n    name: \"app\"\n    ffi: Ffi {\n        symbols: [\"lyn_*\"]\n        common: Link { c_sources: [\"bridge.c\"], c_flags: [\"-DLYN_APP\"] }\n    }\n}\n";
 
+/* Two programs may serve the same project (lynb serve, and lynb check beside it): one at a time writes the folder and builds it */
+static bool build_alone(LynApp *app, char *hash17, char *lib, size_t cap, size_t *made, LynVal *errors);
 bool lyn_blood_build(LynApp *app, size_t n, char *hash17, char *lib, size_t cap, size_t *made, LynVal *errors) {
     (void)n;
+    char p[PATH_MAX + 40];
+    snprintf(p, sizeof(p), "%s/blood", app->paths->cache);
+    lyn_mkdir_p(p);
+    snprintf(p, sizeof(p), "%s/blood/lock", app->paths->cache);
+    int fd = open(p, O_CREAT | O_RDWR | O_CLOEXEC, 0644);
+    if (fd >= 0) while (flock(fd, LOCK_EX) != 0 && errno == EINTR) {}
+    const bool ok = build_alone(app, hash17, lib, cap, made, errors);
+    if (fd >= 0) close(fd);
+    return ok;
+}
+static bool build_alone(LynApp *app, char *hash17, char *lib, size_t cap, size_t *made, LynVal *errors) {
     const bool fast = !lyn_env_is_prod(&app->env);
     char dir[PATH_MAX + 40], tmp[PATH_MAX + 80];
     snprintf(dir, sizeof(dir), "%s/blood/app", app->paths->cache);

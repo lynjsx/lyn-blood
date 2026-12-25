@@ -247,9 +247,9 @@ fn Cx.closure_types(cx: Cx, pr: Project, i: u64, call: u64) -> Vec<str> {
 
 fn Cx.range_type(cx: Cx, pr: Project, i: u64) -> str {
     let n = cx.n(pr, i)
-    let a: str = if n.a != 0 { cx.ty(pr, n.a) } else { "int" }
-    let b: str = if n.b != 0 { cx.ty(pr, n.b) } else { "int" }
-    if a != "int" && a != "" { a } else if b != "int" && b != "" { b } else { "i64" }
+    let a: str = if n.a != 0 { cx.ty(pr, n.a) } else { "#int" }
+    let b: str = if n.b != 0 { cx.ty(pr, n.b) } else { "#int" }
+    if a != "#int" && a != "" { a } else if b != "#int" && b != "" { b } else { "i64" }
 }
 
 /// The names in a pattern
@@ -288,7 +288,7 @@ pub fn Project.kind_type(pr: Project, ty: str, kind: str, of: str) -> str {
 /// Of a number whose type nothing says: state(2) is a u64, state(-1) an i64
 fn Cx.state_type(cx: Cx, pr: Project, name: str, first: u64, from: u64, until: u64) -> str {
     let t = cx.ty(pr, first)
-    if t != "int" { return if t.contains("int") { "Vec<${cx.number(pr, first)}>" } else { t } }
+    if t != "#int" { return if t.contains("#int") { "Vec<${cx.number(pr, first)}>" } else { t } }
     // what it is used as: the parameter it is given to, what it is compared or added with
     let p = pr.files[cx.file].p
     for i in 1..p.nodes.len() {
@@ -314,7 +314,7 @@ fn Cx.state_type(cx: Cx, pr: Project, name: str, first: u64, from: u64, until: u
 }
 fn Cx.number(cx: Cx, pr: Project, i: u64) -> str { if cx.n(pr, i).k is .Unary { "i64" } else { "u64" } }
 /// The type a value has when nothing else says it: Blood takes i64 for a whole number
-pub fn Cx.settled(cx: Cx, pr: Project, i: u64) -> str { if i == 0 { return "" }; cx.ty(pr, i).replace("int", "i64") }
+pub fn Cx.settled(cx: Cx, pr: Project, i: u64) -> str { if i == 0 { return "" }; cx.ty(pr, i).replace("#int", "i64") }
 
 // ---------------- types ----------------
 
@@ -322,7 +322,7 @@ pub fn Cx.ty(cx: Cx, pr: Project, i: u64) -> str {
     let p = pr.files[cx.file].p
     let n = p.nodes[i]
     match n.k {
-        .Int => "int"
+        .Int => { let s = p.src[n.at..n.end]; if !s.starts_with("0x") || s.contains("u") || s.contains("i") { for t in ["u64", "i64", "u32", "i32", "u16", "i16", "u8", "i8"] { if s.ends_with(t) { return t.clone() } } }; "#int" }
         .Float => "f64"
         .Text => if n.flag { "" } else { "str" }
         .Char => "u8"
@@ -356,17 +356,17 @@ pub fn Cx.ty(cx: Cx, pr: Project, i: u64) -> str {
             let op = p.src[n.s..n.e]
             if has(["==", "!=", "<", ">", "<=", ">=", "&&", "||"], op) { return "bool" }
             let a = cx.ty(pr, n.a)
-            if a == "int" || a == "" { let b = cx.ty(pr, n.b); if b != "" { return b } }
+            if a == "#int" || a == "" { let b = cx.ty(pr, n.b); if b != "" { return b } }
             a
         }
         .Range => "Range"
         .Question | .Mark | .Catch | .Label => cx.ty(pr, n.a)
         .OrElse => { let t = cx.ty(pr, n.a); if is_option(t) { elem_of(t) } else if t != "" { t } else { cx.ty(pr, n.b) } }
-        .If => { let t = cx.ty(pr, n.b); if (t == "int" || t == "") && n.c != 0 { let u = cx.ty(pr, n.c); if u != "" { return u } }; t }
+        .If => { let t = cx.ty(pr, n.b); if (t == "#int" || t == "") && n.c != 0 { let u = cx.ty(pr, n.c); if u != "" { return u } }; t }
         .Block => { if n.n == 0 { return "()" }; let last = p.kids[n.list + n.n - 1]; if p.nodes[last].k is .Return || p.nodes[last].k is .Fail { return "" }; cx.ty(pr, last) }
-        .Match => { let t: str = ""; for j in 0..n.n { t = cx.ty(pr, p.nodes[p.kids[n.list + j]].c); if t != "" && t != "int" { return t } }; t }
+        .Match => { let t: str = ""; for j in 0..n.n { t = cx.ty(pr, p.nodes[p.kids[n.list + j]].c); if t != "" && t != "#int" { return t } }; t }
         .Struct => { if n.a == 0 { return "" }; pr.type_name(cx.ns, cx.path(pr, n.a)) }
-        .List => { let t: str = "" ; for j in 0..n.n { t = cx.ty(pr, p.kids[n.list + j]); if t != "" && t != "int" { break } }; if t == "" { "" } else { "Vec<$t>" } }
+        .List => { let t: str = "" ; for j in 0..n.n { t = cx.ty(pr, p.kids[n.list + j]); if t != "" && t != "#int" { break } }; if t == "" { "" } else { "Vec<$t>" } }
         .Tuple => { let t: str = "("; for j in 0..n.n { if j > 0 { t.push(",") }; t.push(cx.ty(pr, p.kids[n.list + j])) }; t.push(")"); t }
         .Elem => "lyn.Node"
         .Assign | .Let | .For | .While => "()"
@@ -411,6 +411,7 @@ fn Cx.call_type(cx: Cx, pr: Project, n: Node) -> str {
     let m = p.src[f.s..f.e].clone()
     let of = cx.ty(pr, f.a)
     if has(["len", "count", "byte_len"], m) { return "u64" }
+    if m == "byte" && of == "str" { return "u8" }
     if has(["is_empty", "contains", "starts_with", "ends_with", "is_some", "is_none", "any", "all"], m) { return "bool" }
     if m.starts_with("to_") { let t = m[3..].clone(); if is_int(t) || t == "f64" { return t } }
     if has(["to_str", "trim", "to_upper", "to_lower", "to_ascii_upper", "to_ascii_lower", "replace", "repeat"], m) { return "str" }
@@ -418,7 +419,8 @@ fn Cx.call_type(cx: Cx, pr: Project, n: Node) -> str {
     if m == "split" || m == "lines" { return "Vec<str>" }
     if is_vec(of) {
         if has(["filter", "sorted", "reversed"], m) { return if of.starts_with("[") { "Vec<${elem_of(of)}>" } else { of } }
-        if has(["first", "last", "get", "pop", "find"], m) { return "Option<${elem_of(of)}>" }
+        if has(["pop", "remove", "swap_remove"], m) { return elem_of(of) }
+        if has(["first", "last", "get", "find"], m) { return "Option<${elem_of(of)}>" }
         if m == "sum" { return elem_of(of) }
         if m == "map" && n.b != 0 { let c = p.nodes[n.b]; let t = cx.settled(pr, c.a); return if t == "" { "" } else { "Vec<$t>" } }
         if m == "fold" && n.n > 0 { return cx.settled(pr, p.kids[n.list]) }

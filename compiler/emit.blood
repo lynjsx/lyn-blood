@@ -112,7 +112,7 @@ struct Wires { done: Vec<str>, out: Map<str, str>, pains: Vec<(u64, Wrong)> }
 
 /// Structs and enums that travel: how, and which others with them
 fn Wires.want(mut w: Wires, pr: Project, ty: str, file: u64, at: u64) {
-    if ty == "" || is_plain(ty) || ty == "()" || ty == "int" || ty == "lyn.Node" || has(w.done, ty) { return }
+    if ty == "" || is_plain(ty) || ty == "()" || ty == "#int" || ty == "lyn.Node" || has(w.done, ty) { return }
     w.done.push(ty.clone())
     if ty.starts_with("Vec<") || is_option(ty) {
         let e = elem_of(ty)

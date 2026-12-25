@@ -18,6 +18,7 @@
   // the result of a computation with whole numbers, in its type
   const fit = (r, t, op) => { const e = ENDS[t]; return r < e[0] || r > e[1] ? over(op, t) : tell(r); };
   const small = (r, t) => safe(r) && (t === "i64" || (t === "u64" ? r >= 0 : r <= TOP[t] && r >= (t[0] === "u" ? 0 : -TOP[t] - 1)));
+  const bits = (b, t) => typeof b === "number" && b >= 0 && b < Number(t.slice(1)) ? b : fail("Shift by " + b + " of a " + t);
   const num = (x) => typeof x === "number";
   const at = (a, i) => num(i) && i >= 0 && i < a.length ? i : fail("Index out of bounds: " + i + " of " + a.length);
 
@@ -25,13 +26,14 @@
     add(a, b, t) { if (num(a) && num(b)) { const r = a + b; if (small(r, t)) return r; } return fit(BigInt(a) + BigInt(b), t, "+"); },
     sub(a, b, t) { if (num(a) && num(b)) { const r = a - b; if (small(r, t)) return r; } return fit(BigInt(a) - BigInt(b), t, "-"); },
     mul(a, b, t) { if (num(a) && num(b)) { const r = a * b; if (small(r, t)) return r + 0; } return fit(BigInt(a) * BigInt(b), t, "*"); },
-    div(a, b, t) { if (b === 0) fail("Division by zero"); return num(a) && num(b) ? Math.trunc(a / b) + 0 : fit(BigInt(a) / BigInt(b), t, "/"); },
-    rem(a, b, t) { if (b === 0) fail("Division by zero"); return num(a) && num(b) ? (a % b) + 0 : fit(BigInt(a) % BigInt(b), t, "%"); },
+    div(a, b, t) { if (b === 0) fail("Division by zero"); return num(a) && num(b) && b !== -1 ? Math.trunc(a / b) + 0 : fit(BigInt(a) / BigInt(b), t, "/"); },
+    rem(a, b, t) { if (b === 0) fail("Division by zero"); if (b === -1) $b.div(a, b, t); return num(a) && num(b) ? (a % b) + 0 : fit(BigInt(a) % BigInt(b), t, "%"); },
     and(a, b) { return tell(BigInt(a) & BigInt(b)); },
     or(a, b) { return tell(BigInt(a) | BigInt(b)); },
     xor(a, b) { return tell(BigInt(a) ^ BigInt(b)); },
-    shl(a, b, t) { return fit(BigInt(a) << BigInt(b), t, "<<"); },
-    shr(a, b, t) { return fit(BigInt(a) >> BigInt(b), t, ">>"); },
+    // the bits that a shift moves out are gone; one by as many bits as the type has, or by less than 0, is a mistake
+    shl(a, b, t) { return $b.to(tell(BigInt(a) << BigInt(bits(b, t))), t); },
+    shr(a, b, t) { return tell(BigInt(a) >> BigInt(bits(b, t))); },
     lt(a, b) { return num(a) && num(b) ? a < b : BigInt(a) < BigInt(b); },
     // x.to_u8(): what is too large is cut off, as Blood does it
     to(a, t) { if (num(a) && small(a, t)) return a; const n = Number(t.slice(1)); return tell(t[0] === "u" ? BigInt.asUintN(n, BigInt(a)) : BigInt.asIntN(n, BigInt(a))); },
@@ -46,14 +48,7 @@
       if (x === -Infinity) return "-inf";
       if (Object.is(x, -0)) return "-0.0";
       const s = String(x), a = Math.abs(x);
-      if (a !== 0 && (a >= 1e16 || a < 1e-5)) {
-        const e = x.toExponential();
-        return e.replace("e+", "e");
-      }
-      if (s.includes("e")) { // 0.00001 is 1e-5 in JavaScript from 1e-7 on, and 1e21
-        const d = x.toExponential().split("e"), n = -Number(d[1]), sign = d[0][0] === "-" ? "-" : "";
-        return sign + "0." + "0".repeat(n - 1) + d[0].replace("-", "").replace(".", "");
-      }
+      if (a !== 0 && (a >= 1e16 || a < 1e-4)) return x.toExponential().replace("e+", "e");
       return s.includes(".") ? s : s + ".0";
     },
 

@@ -125,7 +125,7 @@ pub fn Cx.js(mut cx: Cx, pr: Project, i: u64) -> str fails { Wrong } {
             if op != '-' { fail wrong_at(n, "The browser's code has no ${p.src[n.s..n.e]}") }
             if t == "f64" { return "(-$a)" }
             if cx.n(pr, n.a).k is .Int { return "(-$a)" }
-            "$$b.sub(0,$a,\"${if t == "int" || t == "" { "i64" } else { t }}\")"
+            "$$b.sub(0,$a,\"${if t == "#int" || t == "" { "i64" } else { t }}\")"
         }
         .Binary => cx.binary(pr, n)?
         .If => {
@@ -212,7 +212,7 @@ fn Cx.as_text(cx: Cx, v: str, t: str, n: Node) -> str fails { Wrong } {
     let _ = cx
     if t == "str" { return v.clone() }
     if t == "f64" { return "$$b.num($v)" }
-    if is_int(t) || t == "int" || t == "bool" { return "String($v)" }
+    if is_int(t) || t == "#int" || t == "bool" { return "String($v)" }
     if t == "" { fail wrong_at(n, "Lyn can't tell the type of this. Write it at the let or parameter it comes from") }
     fail wrong_at(n, "The browser can't write a $t as text")
 }
@@ -276,17 +276,17 @@ fn Cx.binary(mut cx: Cx, pr: Project, n: Node) -> str fails { Wrong } {
     let a = cx.js(pr, n.a)?
     let b = cx.js(pr, n.b)?
     let t = cx.ty(pr, n.a)
-    if t == "" || t == "int" { let u = cx.ty(pr, n.b); if u != "" { t = u } }
+    if t == "" || t == "#int" { let u = cx.ty(pr, n.b); if u != "" { t = u } }
     cx.compute(op, a, b, t, n)?
 }
 fn Cx.compute(cx: Cx, op: str, a: str, b: str, t: str, n: Node) -> str fails { Wrong } {
     let _ = cx
     if op == "==" || op == "!=" {
-        if is_plain(t) || t == "int" { return "($a$op=$b)" }
+        if is_plain(t) || t == "#int" { return "($a$op=$b)" }
         return if op == "==" { "$$b.eq($a,$b)" } else { "!$$b.eq($a,$b)" }
     }
     if t == "" { fail wrong_at(n, "Lyn can't tell the type of these values. Write it at the let or parameter they come from") }
-    let ty: str = if t == "int" { "i64" } else { t.clone() }
+    let ty: str = if t == "#int" { "i64" } else { t.clone() }
     if op == "<" || op == ">" || op == "<=" || op == ">=" {
         if is_float(ty) { return "($a$op$b)" }
         if is_int(ty) { return if op == "<" { "$$b.lt($a,$b)" } else if op == ">" { "$$b.lt($b,$a)" } else if op == "<=" { "!$$b.lt($b,$a)" } else { "!$$b.lt($a,$b)" } }
@@ -351,7 +351,7 @@ fn Cx.call(mut cx: Cx, pr: Project, i: u64, n: Node) -> str fails { Wrong } {
         if m == "is_none" { return "($a===null)" }
         if m == "unwrap_or" { return "($a??$first)" }
     }
-    if is_int(of) || of == "int" {
+    if is_int(of) || of == "#int" {
         if m.starts_with("to_") { let t = m[3..].clone(); if is_int(t) { return "$$b.to($a,\"$t\")" }; if t == "f64" { return "Number($a)" } }
     }
     fail wrong_at(n, "Lyn can't take .$m() of $of over into the browser's code yet. Compute it in a function of the server, or in a let that doesn't depend on state")
@@ -432,6 +432,10 @@ pub fn Cx.tail(mut cx: Cx, pr: Project, i: u64, to: str) -> str fails { Wrong } 
         }
         .Let => {
             if n.b == 0 { return "let ${js_name(p.src[n.s..n.e].clone())};" }
+            if cx.taken(pr, n.b)? is .Some(t) {
+                if n.a == 0 { return "let ${js_name(p.src[n.s..n.e].clone())}=${t.0};${t.1}" }
+                if cx.n(pr, n.a).k is .PAny { return t.1.clone() }
+            }
             let v = cx.js(pr, n.b)?
             if n.a != 0 {
                 cx.count += 1
@@ -493,6 +497,7 @@ pub fn Cx.tail(mut cx: Cx, pr: Project, i: u64, to: str) -> str fails { Wrong } 
             if cx.change(pr, n)? is .Some(s) { return s }
             "$to${cx.js(pr, i)?};"
         }
+        .Question if cx.handler => cx.tail(pr, n.a, to)? // what fails stops the handler
         .Elem => fail wrong_at(n, "Markup in a handler goes nowhere: change a state, and show it with it")
         _ => "$to${cx.js(pr, i)?};"
     }
@@ -612,6 +617,20 @@ fn Cx.assign(mut cx: Cx, pr: Project, n: Node) -> str fails { Wrong } {
     let ty = cx.ty(pr, n.a)
     let r = cx.compute(op[..(op.len() - 1)], old, v, ty, n)?
     cx.put(at.0, at.1, r)
+}
+/// let x = xs.remove(0)?: what is taken out, and the line that takes it out
+fn Cx.taken(mut cx: Cx, pr: Project, i: u64) -> Option<(str, str)> fails { Wrong } {
+    let n = cx.n(pr, i)
+    if n.k is .Question { return cx.taken(pr, n.a)? }
+    if !(n.k is .Call) || !cx.handler { return .None }
+    let f = cx.n(pr, n.a)
+    if !(f.k is .Field) || cx.callee(pr, n) is .Some(_) || !is_vec(cx.ty(pr, f.a)) { return .None }
+    let m = cx.word(pr, f)
+    if m != "remove" && m != "swap_remove" && m != "pop" { return .None }
+    let old = cx.js(pr, f.a)?
+    let at: str = if m == "pop" { "$$b.sub($old.length,1,\"u64\")" } else { cx.js(pr, cx.kid_at(pr, n, 0))? }
+    if cx.change(pr, n)? is .Some(s) { return .Some(("$$b.at($old,$at)", s)) }
+    .None
 }
 /// xs.push(x) and its like as a statement: the place gets a new list
 fn Cx.change(mut cx: Cx, pr: Project, n: Node) -> Option<str> fails { Wrong } {

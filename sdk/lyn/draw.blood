@@ -26,6 +26,26 @@ pub fn Draw.begin(mut d: Draw, name: str) -> bool needs { Web } {
 }
 fn Draw.inner_here(d: Draw) -> bool { d.frames[d.frames.len() - 1].inner }
 
+/// What a handler gets, by the names that the browser has for it
+pub struct Target { value: str = "", checked: bool = false, name: str = "", id: str = "", type: str = "", scrollTop: f64 = 0.0, scrollLeft: f64 = 0.0 }
+pub struct Event {
+    target: Target = Target {}, currentTarget: Target = Target {}, key: str = "", code: str = "", type: str = "",
+    ctrlKey: bool = false, shiftKey: bool = false, altKey: bool = false, metaKey: bool = false,
+    clientX: f64 = 0.0, clientY: f64 = 0.0, offsetX: f64 = 0.0, offsetY: f64 = 0.0, deltaY: f64 = 0.0, button: f64 = 0.0
+}
+pub fn Event.preventDefault(e: Event) { let _ = e }
+pub fn Event.stopPropagation(e: Event) { let _ = e }
+pub fn Target.focus(t: Target) { let _ = t }
+pub fn Target.blur(t: Target) { let _ = t }
+pub fn Target.select(t: Target) { let _ = t }
+pub fn Target.reset(t: Target) { let _ = t }
+
+/// Around the handlers in a page's function: Blood checks them there, and they never run there
+pub struct Never { over: bool = true }
+pub fn Draw.never(d: Draw) -> bool { let _ = d; false }
+pub fn Draw.event(d: Draw) -> Event { let _ = d; Event {} }
+pub fn Draw.over(d: Draw) fails { Never } { if d.inner == 18446744073709551615 { fail Never {} } }
+
 pub fn Draw.raw(mut d: Draw, s: str) { d.out.push(s) }
 /// A place that the browser finds again; in a part that it draws itself there is none
 pub fn Draw.mark(mut d: Draw, s: str) { if d.inner == 0 { d.out.push(s) } }

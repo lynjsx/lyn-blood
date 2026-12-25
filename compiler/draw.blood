@@ -121,7 +121,7 @@ fn Cx.shown_js(cx: Cx, pr: Project, i: u64, v: str) -> str fails { Wrong } {
     if is_option(t) { let e = elem_of(t); if e == "f64" { return "((x)=>x===null?null:$$b.num(x))($v)" }; if is_plain(e) && e != "bool" { return v.clone() } }
     if t == "bool" { fail wrong_at(cx.n(pr, i), "true and false aren't shown in a page. Write the words: if ... { \"yes\" } else { \"no\" }") }
     if t == "f64" { return "$$b.num($v)" }
-    if is_plain(t) || t == "int" { return v.clone() }
+    if is_plain(t) || t == "#int" { return v.clone() }
     if t == "" { fail wrong_at(cx.n(pr, i), "Lyn can't tell the type of this. Write it at the let or parameter it comes from") }
     fail wrong_at(cx.n(pr, i), "A $t can't be shown in a page. Show its fields, or go through it with for")
 }
@@ -129,7 +129,7 @@ fn Cx.attr_js(cx: Cx, pr: Project, i: u64, v: str) -> str fails { Wrong } {
     let t = cx.ty(pr, i)
     if t == "bool" { return v.clone() }
     if t == "f64" { return "$$b.num($v)" }
-    if is_plain(t) || t == "int" || (is_option(t) && is_plain(elem_of(t))) { return v.clone() }
+    if is_plain(t) || t == "#int" || (is_option(t) && is_plain(elem_of(t))) { return v.clone() }
     if t == "" { fail wrong_at(cx.n(pr, i), "Lyn can't tell the type of this. Write it at the let or parameter it comes from") }
     fail wrong_at(cx.n(pr, i), "A $t can't be the value of an attribute")
 }
@@ -328,6 +328,69 @@ pub fn ours_in(pr: Project, ns: str, src: str, at: u64, end: u64, mut l: Vec<(u6
     }
 }
 
+/// A handler runs in the browser, but it is Blood: it stands in the page's function too, where it never runs, so that Blood
+/// checks every type and name in it. In a handler values are copies, and what fails stops it: that is added here.
+fn Cx.checked(mut cx: Cx, pr: Project, i: u64, mut o: Out) fails { Wrong } {
+    let p = pr.files[cx.file].p
+    let n = p.nodes[i]
+    if !(n.k is .Arrow) { return }
+    o.put("if _d.never() { ")
+    if n.n == 1 { let q = p.nodes[p.kids[n.list]]; o.put("let "); o.take(p.src, q.s, q.e); o.put(" = _d.event(); ") }
+    let seen: Vec<str> = []
+    cx.outside(pr, n.a, n.at, mut seen)
+    for name in seen { o.put("let $name = $name.clone(); ") }
+    o.put("try { ")
+    let l: Vec<(u64, u64, str)> = []
+    cx.changes(pr, n.a, mut l)?
+    cx.copies(pr, n.a, false, mut l)
+    l = sorted(l)
+    let b = p.nodes[n.a]
+    let from = b.at
+    for c in l { if c.0 < from { continue }; o.take(p.src, from, c.0); o.put(c.2); from = c.1 }
+    o.take(p.src, from, b.end)
+    o.put("; _d.over()? } catch { _ => {} } }; ")
+}
+fn Cx.outside(cx: Cx, pr: Project, i: u64, before: u64, mut seen: Vec<str>) {
+    if cx.var_of(pr, i) is .Some(v) { let x = cx.vars[v]; if x.from <= before && x.ty != "lyn.Node" && !has(seen, x.name) { seen.push(x.name.clone()) } }
+    for k in below(pr.files[cx.file].p, i) { cx.outside(pr, k, before, mut seen) }
+}
+fn Cx.copies(cx: Cx, pr: Project, i: u64, held: bool, mut l: Vec<(u64, u64, str)>) {
+    let p = pr.files[cx.file].p
+    let n = p.nodes[i]
+    match n.k {
+        .Let => cx.dup(pr, n.b, mut l)
+        .Assign => { if p.src[n.s..n.e] == "=" { cx.dup(pr, n.b, mut l) } }
+        .Call => {
+            for j in 0..n.n { cx.dup(pr, p.kids[n.list + j], mut l) }
+            let f = p.nodes[n.a]
+            let may = false
+            if cx.callee(pr, n) is .Some(d) { may = pr.decls[d].fails.len() > 0 }
+            else if f.k is .Field { may = is_vec(cx.ty(pr, f.a)) && has(["pop", "remove", "swap_remove", "insert"], p.src[f.s..f.e]) }
+            if may && !held { l.push((n.end, n.end, "?")) }
+        }
+        .Struct | .List | .Tuple | .Variant => { for j in 0..n.n { cx.dup(pr, p.kids[n.list + j], mut l) } }
+        _ => {}
+    }
+    for k in below(p, i) { cx.copies(pr, k, n.k is .Question || n.k is .Try || n.k is .Catch || (held && n.k is .Mark), mut l) }
+}
+fn Cx.dup(cx: Cx, pr: Project, i: u64, mut l: Vec<(u64, u64, str)>) {
+    let p = pr.files[cx.file].p
+    let n = p.nodes[i]
+    match n.k {
+        .Label => { if p.nodes[n.a].at != n.at { cx.dup(pr, n.a, mut l) } }
+        .Name => { if cx.var_of(pr, i) is .Some(_) { l.push((n.end, n.end, ".clone()")) } }
+        .Field | .Index => {
+            let k = i
+            while p.nodes[k].k is .Field || p.nodes[k].k is .Index { k = p.nodes[k].a }
+            if cx.var_of(pr, k) is .Some(_) && cx.ty(pr, i) != "Event" { l.push((n.end, n.end, ".clone()")) }
+        }
+        .If => { cx.dup(pr, n.b, mut l); if n.c != 0 { cx.dup(pr, n.c, mut l) } }
+        .Block => { if n.n > 0 { cx.dup(pr, p.kids[n.list + n.n - 1], mut l) } }
+        .Match => { for j in 0..n.n { cx.dup(pr, p.nodes[p.kids[n.list + j]].c, mut l) } }
+        _ => {}
+    }
+}
+
 struct Raw { t: str }
 fn Raw.flush(mut r: Raw, mut o: Out) { if r.t != "" { o.put("_d.raw("); o.put(blood_text(r.t)); o.put("); "); r.t = "" } }
 
@@ -362,6 +425,7 @@ pub fn Cx.show(mut cx: Cx, pr: Project, i: u64, mut r: Raw, mut o: Out, root: bo
             let tag = cx.word(pr, n)
             r.t.push("<$tag")
             if root { r.flush(mut o); o.put("_d.root($state); ") }
+            for j in 0..n.n { let a = p.nodes[p.kids[n.list + j]]; if is_handler(p, a) { r.flush(mut o); cx.checked(pr, a.a, mut o)? } }
             if cx.slots.get_cloned(i) is .Some(no) { r.flush(mut o); o.put("_d.el($no); ") }
             for j in 0..n.n {
                 let a = p.nodes[p.kids[n.list + j]]
