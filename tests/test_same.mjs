@@ -10,11 +10,11 @@ const INTS = {
   u16: ['0', '1', '300', '65535'], i16: ['0', '-1', '200', '32767', '-32768'],
 };
 const FLOATS = ['0.0', '-0.0', '1.0', '0.1', '0.2', '-2.5', '3.0', '1e15', '1e16', '1.2345678901234567e17', '9007199254740993.0', '0.001', '0.0001', '0.00001', '0.000012345', '0.0000001', '1e-7', '1e21', '1e300', '5e-324', '123456.789', '100.0', '1e22', '123456789012345680.0'];
-const TEXTS = ['', 'abc', 'abd', ' a b\t', 'äöü', '日本語', 'a,b,,c', '😀x', 'line\nnext\n', '\\"$', 'ab ab ab', '\u00a0x\u00a0', '\uffff', '😀'];
-const IOPS = ['a + b', 'a - b', 'a * b', 'a / b', 'a % b', 'a & b', 'a | b', 'a ^ b', 'a << b', 'a >> b', 'a < b', 'a <= b', 'a > b', 'a >= b', 'a == b', 'a != b', 'a + b * 2', '(a - b) / 2 + 1', 'if a > b { a } else { b }'];
+const TEXTS = ['', 'abc', 'abd', ' a b\t', 'äöü', '日本語', 'a,b,,c', '😀x', 'line\nnext\n', '\\"$', 'ab ab ab', 'CAFÉ Zoé K', '\u00a0x\u00a0', '\uffff', '😀'];
+const IOPS = ['a + b', 'a - b', 'a * b', 'a / b', 'a % b', 'a & b', 'a | b', 'a ^ b', 'a << b', 'a >> b', 'a < b', 'a <= b', 'a > b', 'a >= b', 'a == b', 'a != b', 'a + b * 2', '(a - b) / 2 + 1', 'if a > b { a } else { b }', 'std.num.min(a, b)', 'std.num.max(a, b)'];
 const casts = own => ['u8', 'i8', 'u16', 'i16', 'u32', 'i32', 'u64', 'i64'].filter(t => t !== own).map(t => `a.to_${t}()`);
-const FOPS = ['a + b', 'a - b', 'a * b', 'a / b', 'a < b', 'a >= b', 'a == b', 'a != b', 'a', '-a', 'a * 3.0 - b / 7.0'];
-const SOPS = ['a.len()', 'a.is_empty()', 'a.contains(b)', 'a.starts_with(b)', 'a.ends_with(b)', 'a == b', 'a != b', 'a < b', 'a >= b', 'a.trim()', 'a.replace("a", b)', 'a.replace(b, "-")', 'a[0..1]', 'a[1..]', 'a[..a.len()]', 'a[1..3]', 'a.byte(0)', 'a.split(",").len()', 'a.lines().len()'];
+const FOPS = ['a + b', 'a - b', 'a * b', 'a / b', 'a < b', 'a >= b', 'a == b', 'a != b', 'a', '-a', 'a * 3.0 - b / 7.0', 'std.num.min(a, b)', 'std.num.max(a, b)'];
+const SOPS = ['a.len()', 'a.is_empty()', 'std.text.ascii_lower_str(a)', 'std.text.ascii_upper_str(a)', 'a.contains(b)', 'a.starts_with(b)', 'a.ends_with(b)', 'a == b', 'a != b', 'a < b', 'a >= b', 'a.trim()', 'a.replace("a", b)', 'a.replace(b, "-")', 'a[0..1]', 'a[1..]', 'a[..a.len()]', 'a[1..3]', 'a.byte(0)', 'a.split(",").len()', 'a.lines().len()'];
 // whole pieces: `out` is what is compared
 const NUMBERS = ['0', '7', '+7', '-7', '-0', '007', '', ' 1', '1 ', '1x', '+', '-', '--1', '1.5', '18446744073709551615', '18446744073709551616', '9223372036854775807', '-9223372036854775808', '9223372036854775808', '9007199254740993', '1e3', '1E+3', '1e', '.5', '5.', '.', '-.5', '1_000', '0x10', 'inf', 'NaN', 'Infinity', 'INF', '-inf', '+infinity', '-nan', 'infi', '1e400', '1e-400', '١', '0.1'];
 const PIECES = [

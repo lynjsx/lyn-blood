@@ -22,7 +22,7 @@ fn Order() -> Node {
 }
 ```
 
-- Values and answers keep their types: whole numbers beyond 2^53, `Option`, structs, enums, lists and maps.
+- Values and answers keep their types: whole numbers beyond 2^53, `Option`, structs, enums and lists. A `Map` stays on the server: give a list of structs.
 - A function that says `fails { Refused }` tells the visitor what is wrong: `catch` it in the handler. `Refused { text, status: 409 }` has a status of its own. Without `catch` the handler ends there, and the browser's console says why.
 - Every other failure is a mistake of the app. The visitor reads "Server error", and the text stands in the server's log.
 

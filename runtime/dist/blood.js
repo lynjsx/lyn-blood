@@ -46,6 +46,9 @@
     shl(a, b, t) { return $b.to(tell(BigInt(a) << BigInt(bits(b, t))), t); },
     shr(a, b, t) { return tell(BigInt(a) >> BigInt(bits(b, t))); },
     lt(a, b) { return num(a) && num(b) ? a < b : BigInt(a) < BigInt(b); },
+    // std.num.min and max: the first one if they are equal, the other one beside a NaN
+    min(a, b) { return a !== a ? b : b !== b ? a : (num(a) && num(b) ? b < a : BigInt(b) < BigInt(a)) ? b : a; },
+    max(a, b) { return a !== a ? b : b !== b ? a : (num(a) && num(b) ? b > a : BigInt(b) > BigInt(a)) ? b : a; },
     // x.to_u8(): what is too large is cut off, as Blood does it
     to(a, t) { if (num(a) && small(a, t)) return a; const n = Number(t.slice(1)); return tell(t[0] === "u" ? BigInt.asUintN(n, BigInt(a)) : BigInt.asIntN(n, BigInt(a))); },
     // an f64 that JSON has no number for came as a text
@@ -81,6 +84,8 @@
       return x.length < y.length ? -1 : 1;
     },
     trim(s) { return s.replace(/^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g, ""); },
+    ascii_lower(s) { return s.replace(/[A-Z]+/g, (x) => x.toLowerCase()); },
+    ascii_upper(s) { return s.replace(/[a-z]+/g, (x) => x.toUpperCase()); },
     split(s, by) { if (by === "") fail("split needs a text to split by"); return s.split(by); },
     lines(s) { const l = s.split("\n"); if (l[l.length - 1] === "") l.pop(); return l.map((x) => x.endsWith("\r") ? x.slice(0, -1) : x); },
     replace(s, a, b) { return a === "" ? s : s.split(a).join(b); },

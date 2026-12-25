@@ -333,6 +333,14 @@ fn Cx.call(mut cx: Cx, pr: Project, i: u64, n: Node) -> str fails { Wrong } {
         if whole == "Page.title" && cx.handler && n.n == 1 { return "(document.title=${cx.js(pr, p.kids[n.list])?})" }
         if whole == "Page.go" && cx.handler && n.n == 1 { return "__lyn.navigate(${cx.js(pr, p.kids[n.list])?})" }
         if parses(whole) is .Some(t) { if n.n == 1 { return "$$b.parse(${cx.js(pr, p.kids[n.list])?},\"$t\")" } }
+        if whole == "std.text.ascii_lower_str" || whole == "std.text.ascii_upper_str" { if n.n == 1 { return "$$b.${whole[9..20]}(${cx.js(pr, p.kids[n.list])?})" } }
+        if (whole == "std.num.min" || whole == "std.num.max") && n.n == 2 {
+            let ty = cx.call_type(pr, n)
+            let a = cx.js(pr, p.kids[n.list])?
+            let b = cx.js(pr, p.kids[n.list + 1])?
+            if is_int(ty) || ty == "#int" || is_float(ty) { return "$$b.${whole[8..]}($a,$b)" }
+            fail wrong_at(n, "$whole works with numbers in the browser")
+        }
         if whole != "" { fail wrong_at(n, "$whole(...) is a matter of the server. Put it into a function, and call that") }
     }
     let a = cx.js(pr, f.a)?

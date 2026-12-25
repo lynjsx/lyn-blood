@@ -26,7 +26,8 @@ It was only tried on macOS with Apple silicon. It is written for Linux, too, and
 
 These run on the server only, and the compiler says so where you use them in a handler:
 
-- the services, `std` other than `std.text.parse_u64`, `std.text.parse_i64`, `std.num.parse_f64`
+- the services, and `std` other than the readers of numbers (`std.num.parse_u64`, `parse_i64`, `parse_f64`), `std.num.min` and `max`, `std.text.ascii_lower_str` and `ascii_upper_str`
+- `Map`, which can't travel between the two either
 - methods of your own types, generic functions, `sort_by`, bytes
 - `return`, `break` and `continue` inside of a value, `catch` in the middle of a line
 

@@ -465,6 +465,11 @@ fn Cx.call_type(cx: Cx, pr: Project, n: Node) -> str {
     if !(f.k is .Field) { return "" }
     let m = p.src[f.s..f.e].clone()
     if m.starts_with("parse_") { if parses(cx.path(pr, n.a)) is .Some(t) { return t } }
+    if m == "ascii_lower_str" || m == "ascii_upper_str" { return "str" }
+    if (m == "min" || m == "max") && n.n == 2 && cx.path(pr, n.a) == "std.num.$m" {
+        let ty = cx.ty(pr, p.kids[n.list])
+        return if ty == "" || ty == "#int" { cx.ty(pr, p.kids[n.list + 1]) } else { ty }
+    }
     let of = cx.ty(pr, f.a)
     if has(["len", "count", "byte_len"], m) { return "u64" }
     if m == "byte" && of == "str" { return "u8" }
