@@ -180,6 +180,18 @@ pub layer Queue.Live: Queue needs { Host } { fn ask(what: u32, args: str) -> str
 /// Gives the number of the job
 pub fn Queue.add<T: Wire>(job: str, v: T) -> i64 needs { Queue } { std.num.parse_i64(Queue.ask(95, "${one(job)},${json(v)}")) catch { _ => 0 } }
 
+/// The same for the account `owner`: with Live.allow("job:*", "owner") only that one can follow how far the job is
+pub fn Queue.add_for<T: Wire>(owner: u64, job: str, v: T) -> i64 needs { Queue } { std.num.parse_i64(Queue.ask(95, "${one(job)},${json(v)},$owner")) catch { _ => 0 } }
+
+/// ---- what several pages see at once: `let orders = live("orders", open_orders())` in a component ----
+pub service Live { fn ask(what: u32, args: str) -> str }
+pub layer Live.Live: Live needs { Host } { fn ask(what: u32, args: str) -> str { told(what, args) } }
+/// In a function with @boot: who may follow a channel, "public", "auth" (signed in), "role:staff", or "owner": of "user:*"
+/// account 7 may follow user:7. "board:*" is every channel that begins with board: and without a rule nobody may
+pub fn Live.allow(channel: str, who: str) needs { Live } { let _ = Live.ask(94, two(channel, who)) }
+/// Every page that follows the channel asks again
+pub fn Live.send(channel: str) needs { Live } { let _ = Live.ask(97, one(channel)) }
+
 /// ---- a line for the developer, in the terminal ----
 pub service Log { fn ask(what: u32, args: str) -> str }
 pub layer Log.Live: Log needs { Host } { fn ask(what: u32, args: str) -> str { told(what, args) } }

@@ -69,19 +69,21 @@ make test
 Works, with tests:
 
 - pages from files, with values from their address, layouts and a page for wrong addresses; components with values, handlers and markup of their own, drawn by the server or by the browser
-- state, `context` (a state that the whole page shares), handlers, attributes and text that follow it; `if`, `for`, `match` and an early `return` that follow it
+- state, `context` (a state that the whole page shares), `live` (a value that every open page asks for again after `Live.send`), handlers, attributes and text that follow it; `if`, `for`, `match` and an early `return` that follow it
 - calls of server functions with exact numbers, refusals (`Refused`) that a handler can catch, endpoints with `@route`
-- the services `Db` (SQLite), `Page`, `Request`, `Auth`, `Session`, `Cache`, `Mail`, `Storage`, `Queue` with `@job`, `Log`, `Env`; `@schedule`; `@service` with a process of its own
+- the services `Db` (SQLite), `Page`, `Request`, `Auth`, `Session`, `Cache`, `Mail`, `Storage`, `Queue` with `@job`, `Live`, `Log`, `Env`; `@schedule`; `@service` with a process of its own
 - `lynb new`, `serve`, `check`, `test`, `build`, `list`, `migrate`, `make:page`, `make:component`, `make:migration`
+- marks such as `@auth` and `@rate_limit`, read strictly: one that is written wrongly is a mistake, not a guard that guards nothing
 - Lyn Studio and Lyn Admin (`@admin`)
+- `lynb lsp`, the language server for editors: mistakes, names, places (no editor plugin knows it yet)
 - errors at their place in the source; stopping code that went wrong; some 11,000 results of the browser compared with those of the server
 
 Not there yet:
 
-- `live`, `call`, middleware of an app, gates, migrations in Blood, social sign-in, file uploads
+- `call`, middleware of an app, gates, migrations in Blood, social sign-in, file uploads
 - a value from the database other than through SQL; PostgreSQL and MySQL are in the server, but nobody tried them from Blood
 - in the browser's code: closures over what the server is asked for, `sort_by`, methods of an app's own types, texts of bytes. Each is a compile error that says so
-- the language server for editors, a component kit, most guides
+- a component kit
 - Linux wasn't tried; Windows doesn't work
 
 ## License

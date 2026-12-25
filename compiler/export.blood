@@ -59,7 +59,7 @@ fn Project.problems_json(pr: Project, f: u64) -> str {
 }
 
 fn mark_name(m: str) -> str {
-    match m { "auth" => "Auth", "permission" => "Permission", "rate_limit" => "RateLimit", "route" => "Endpoint", "service" => "Service", "admin" => "Admin", "job" => "Job", "schedule" => "Scheduled", "boot" => "Init", "role" => "Role", "public" => "Public", "middleware" => "Middleware", "migration" => "Migration", "page" => "Route", "gate" => "Gate", _ => "" }.clone()
+    match m { "auth" => "Auth", "permission" => "Permission", "rate_limit" => "RateLimit", "route" => "Endpoint", "service" => "Service", "admin" => "Admin", "job" => "Job", "schedule" => "Scheduled", "boot" => "Init", "public" => "Public", _ => "" }.clone()
 }
 fn Decl.marks_json(d: Decl) -> str {
     let out: str = "{"
@@ -67,9 +67,10 @@ fn Decl.marks_json(d: Decl) -> str {
     for m in d.marks {
         let name = mark_name(m.name)
         if name == "" { continue }
-        if has(["Auth", "Permission", "Role", "Public"], name) { guard = true }
+        if has(["Auth", "Permission", "Public"], name) { guard = true }
         if out.len() > 1 { out.push(",") }
         let args = m.args.clone()
+        if name == "RateLimit" && args.len() == 1 { if rate(args[0]) is .Some(r) { args = ["${r.0}", "${r.1}"] } }
         if name == "Job" && args.len() == 0 { args.push(quoted(d.name)) }
         out.push("\"$name\":{\"_args\":[${std.text.join(args, ",")}]")
         for k in m.keys { out.push(",${quoted(k.0)}:${k.1}") }
@@ -126,7 +127,7 @@ fn Project.answer(pr: Project, b: Built) -> str {
             if d.comp {
                 if b.shapes.get_cloned(i) is .Some(s) {
                     js.push(s.js)
-                    lists[0].push("{$base,\"is_reactive\":${s.reactive},\"js\":${quoted(s.js)},\"drawn_js\":${quoted(s.drawn)},\"uses\":[],\"needs_blocks\":${s.blocks},\"needs_context\":${s.context},\"needs_server\":${s.server},\"needs_live\":false,\"needs_call\":false,\"params\":${pr.params_json(d)}}")
+                    lists[0].push("{$base,\"is_reactive\":${s.reactive},\"js\":${quoted(s.js)},\"drawn_js\":${quoted(s.drawn)},\"uses\":[],\"needs_blocks\":${s.blocks},\"needs_context\":${s.context},\"needs_server\":${s.server},\"needs_live\":${s.live},\"needs_call\":false,\"params\":${pr.params_json(d)}}")
                 }
                 continue
             }

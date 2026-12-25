@@ -4,7 +4,7 @@ namespace lynbc
 pub enum D { Fn, Struct, Enum, Const, Service, Other, Test }
 
 /// `@auth("admin", role: "x")` above a function. The arguments are JSON.
-pub struct Mark { name: str, args: Vec<str>, keys: Vec<(str, str)>, at: u64, end: u64 }
+pub struct Mark { name: str, args: Vec<str>, keys: Vec<(str, str)>, at: u64, end: u64, bare: bool } // bare: a value is a name, not a text
 pub struct Param { name: str, ty: str, at: u64, end: u64, first: u64, cut: u64 } // first: its value when none is given; from `cut` to `end` Blood doesn't see it
 pub struct Field { name: str, ty: str, at: u64 }
 pub struct Kind { name: str, fields: Vec<Field>, named: bool }
@@ -189,13 +189,14 @@ pub fn empty_decl(k: D, file: u64, at: u64) -> Decl {
 fn Parser.mark(mut p: Parser) -> Mark fails { Wrong } {
     let at = p.t.at
     p.next()?
-    let m = Mark { name: p.src[p.t.at..p.t.end].clone(), args: [], keys: [], at, end: p.t.end }
+    let m = Mark { name: p.src[p.t.at..p.t.end].clone(), args: [], keys: [], at, end: p.t.end, bare: false }
     p.next()?
     if p.on("(") && !p.t.gap {
         p.next()?
         while !p.on(")") {
             let key: str = ""
             if p.t.k is .Name && p.then(":") { key = p.src[p.t.at..p.t.end].clone(); p.next()?; p.next()? }
+            if p.t.k is .Name && !p.on("true") && !p.on("false") { m.bare = true }
             let v = p.json_value()?
             if key == "" { m.args.push(v) } else { m.keys.push((key, v)) }
             if !p.take(",")? { break }
@@ -331,7 +332,7 @@ fn Parser.type_(mut p: Parser, file: u64, ns: str, at: u64) -> Decl fails { Wron
 // ---------------- types ----------------
 
 /// The names of Lyn that stand bare in a .lynb file
-pub const OURS: [str; 15] = ["Node", "Db", "DbError", "Ran", "Refused", "Page", "Request", "Auth", "Session", "Cache", "Mail", "Storage", "Queue", "Log", "Env"]
+pub const OURS: [str; 16] = ["Node", "Db", "DbError", "Ran", "Refused", "Page", "Request", "Auth", "Session", "Cache", "Mail", "Storage", "Queue", "Live", "Log", "Env"]
 priv const BUILT_IN: [str; 24] = ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "bool", "str", "Vec", "Option", "Map", "Set", "Result", "Box", "view", "fn", "mut", "move", "NotFound", "Ordering"]
 
 pub fn has(l: [str], s: str) -> bool { for x in l { if x == s { return true } }; false }

@@ -113,7 +113,23 @@ LynServed lyn_serve_app(LynReqCtx *rc, uint32_t what, const LynVal *a, LynBuf *o
         }
         case 82: put_bool(out, storage_del(text(a, 0))); break;
         case 83: put_text(out, storage_url(text(a, 0), (int)number(a, 1))); break;
-        case 95: lynbuf_appendf(out, "%lld", (long long)queue_push(text(a, 0), lyn_arr_get(a, 1), 0, NULL)); break;
+        case 94: {
+            const char *who = text(a, 1);
+            if (strcmp(who, "public") && strcmp(who, "auth") && strcmp(who, "owner") && (strncmp(who, "role:", 5) || !who[5])) {
+                snprintf(why, cap, "Live.allow: who may follow is \"public\", \"auth\", \"owner\" or \"role:...\"");
+                return LYN_DENIED;
+            }
+            live_allow(text(a, 0), who);
+            break;
+        }
+        case 95: {
+            char owner[32];
+            snprintf(owner, sizeof(owner), "%lld", (long long)number(a, 2));
+            lynbuf_appendf(out, "%lld", (long long)queue_push(text(a, 0), lyn_arr_get(a, 1), 0, lyn_arr_len(a) > 2 ? owner : NULL));
+            break;
+        }
+        case 96: lynbuf_appendf(out, "%lld", (long long)(rc ? rc->live_from : 0)); break;
+        case 97: { LynVal *none = lyn_null(); live_emit(text(a, 0), none); lyn_free(none); break; }
         case 98: fprintf(stderr, "%s\n", text(a, 0)); break;
         case 99: put_text(out, env_get(text(a, 0))); break;
         default: snprintf(why, cap, "The server doesn't know this (%u)", (unsigned)what); return LYN_DENIED;

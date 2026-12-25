@@ -73,7 +73,14 @@ pub fn Draw.part_next(mut d: Draw) {
 pub fn Draw.part_value<T: Wire>(mut d: Draw, v: T) { let f = d.frames.len() - 1; v.to_wire(mut d.frames[f].props) }
 /// The text that the page shows for it
 pub fn Draw.part_shown<T: Shown>(mut d: Draw, v: T) { let f = d.frames.len() - 1; json_text(v.shown(), mut d.frames[f].props) }
-pub fn Draw.live(mut d: Draw, name: str, channel: str) { let f = d.frames.len() - 1; member(mut d.frames[f].live, name, channel) }
+/// A state that follows a channel: after each event there, the page asks the server function again
+pub fn Draw.live(mut d: Draw, name: str, channel: str, q: Asked) needs { Web } {
+    let f = d.frames.len() - 1
+    if d.frames[f].live != "" { d.frames[f].live.push(",") }
+    let c: str = ""
+    channel.to_wire(mut c)
+    d.frames[f].live.push("\"$name\":{\"channel\":$c,\"cursor\":${Web.page(96, "[]")},\"rpc\":\"${q.name}\",\"args\":[${q.args}]}")
+}
 /// A question to a server function as the browser names it: its name and what it gets
 pub struct Asked { priv name: str, priv args: str = "" }
 pub fn Asked.new(name: str) -> Asked { Asked { name: name.clone() } }

@@ -34,5 +34,6 @@ pub layer Cache.Test: Cache needs { Lite } { fn ask(what: u32, args: str) -> str
 pub layer Mail.Test: Mail needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
 pub layer Storage.Test: Storage needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
 pub layer Queue.Test: Queue needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
+pub layer Live.Test: Live { fn ask(_what: u32, _args: str) -> str { "" } }
 pub layer Log.Test: Log needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
 pub layer Env.Test: Env needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }

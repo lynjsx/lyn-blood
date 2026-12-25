@@ -51,6 +51,7 @@ pub struct Cx {
     sends: Vec<(str, u64)>  // types that travel, and where that was asked for
     called: Vec<u64>
     contexts: Vec<(str, str)>  // a state that all of the page share, and its name for them
+    lives: Vec<(str, u64)>     // a state that follows a channel, and its live(channel, f(x))
     helpers: Vec<(u64, str)>   // functions of the app that the browser runs itself, and their form there ("": being made)
     asks: u64          // the call of a server function whose answer the markup shows: 1 + where it begins
     loops: u64         // in how many lists
@@ -63,7 +64,7 @@ pub struct Cap { k: C, node: u64, name: str, items: Vec<u64>, parent: u64, text:
 
 pub fn Cx.new(pr: Project, decl: u64, browser: bool) -> Cx {
     let d = pr.decls[decl]
-    Cx { file: d.file, ns: pr.files[d.file].ns.clone(), decl, browser, vars: [], depth: 0, capture: !browser, handler: false, calls: false, caps: [], cap: 0, hoist: [], slots: Map.new(), texts: [], attrs: [], events: [], blocks: [], els: 0, count: 0, uses: [], arrow: "Event", inner: 0, awaits: false, server: false, sends: [], called: [], contexts: [], helpers: [], asks: 0, loops: 0 }
+    Cx { file: d.file, ns: pr.files[d.file].ns.clone(), decl, browser, vars: [], depth: 0, capture: !browser, handler: false, calls: false, caps: [], cap: 0, hoist: [], slots: Map.new(), texts: [], attrs: [], events: [], blocks: [], els: 0, count: 0, uses: [], arrow: "Event", inner: 0, awaits: false, server: false, sends: [], called: [], contexts: [], lives: [], helpers: [], asks: 0, loops: 0 }
 }
 pub fn Cx.n(cx: Cx, pr: Project, i: u64) -> Node { pr.files[cx.file].p.nodes[i] }
 pub fn Cx.kid(cx: Cx, pr: Project, n: Node, i: u64) -> Node { let k = pr.files[cx.file].p.kids[n.list + i]; pr.files[cx.file].p.nodes[k] }
@@ -174,6 +175,23 @@ fn Cx.walk(mut cx: Cx, pr: Project, i: u64, end: u64) fails { Wrong } {
                 if c.k is .Call {
                     let f = cx.ident(pr, c.a)
                     let shared = f == "context" && cx.find("context", c.at) is .None && pr.lookup(cx.ns, "context") is .None
+                    if f == "live" && cx.find("live", c.at) is .None && pr.lookup(cx.ns, "live") is .None {
+                        let how = "live(...) takes a channel and a call of a server function, which the page asks again: let $name = live(\"orders\", open_orders())"
+                        if c.n != 2 { fail wrong_at(c, how) }
+                        if cx.browser { fail wrong_at(c, "live(...) in a component that the browser draws isn't there yet: use it in the component around it and pass the value on") }
+                        let ask = p.nodes[p.kids[c.list + 1]]
+                        let d: Option<u64> = if ask.k is .Call { cx.callee(pr, ask) } else { .None }
+                        if d is .None { fail wrong_at(ask, how) }
+                        let g = pr.decls[d ?? 0]
+                        if g.comp || g.generic || g.name.contains(".") || g.fails.len() > 0 || ask.n != g.params.len() { fail wrong_at(ask, "live(...) can't ask for this again: it needs a function that stands alone, that never fails and that gets a value for each parameter") }
+                        for j in 0..ask.n { let a = p.kids[ask.list + j]; if p.nodes[a].k is .Label || has_kind(p, a, K.Call) { fail wrong_at(p.nodes[a], "In live(...), write the values for ${g.name} in their order, as names or fields. What has to be computed first is a let above it") } }
+                        for j in 0..2 { if cx.live(pr, p.kids[c.list + j]) { fail wrong_at(p.nodes[p.kids[c.list + j]], "live(...) begins once, on the server: its channel and its values can't depend on state") } }
+                        cx.lives.push((name.clone(), n.b))
+                        cx.called.push(d ?? 0)
+                        cx.server = true
+                        cx.bind(name, V.State, n.end, end, if given != "" { given } else { g.ret.clone() }, p.kids[c.list + 1], true)
+                        return
+                    }
                     if (f == "state" && cx.find("state", c.at) is .None) || shared {
                         if n.x == 0 && p.nodes[c.a].x != 0 { let g = p.nodes[c.a]; given = pr.type_name(cx.ns, p.src[(g.x + 1)..(g.y - 1)]) }
                         if c.n != 1 && !shared { fail wrong_at(c, "state(...) takes one value: the first one") }

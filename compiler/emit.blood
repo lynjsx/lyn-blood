@@ -4,9 +4,11 @@ namespace lynbc
 /// A file that is written into the cache; src: which source it is made of (files.len(): none)
 pub struct Made { test_: bool, name: str, text: str, src: u64, segs: Vec<(u64, u64, u64)> }
 
-const LYN_MARKS: [str; 15] = ["auth", "permission", "rate_limit", "route", "service", "admin", "job", "schedule", "boot", "role", "public", "middleware", "gate", "migration", "page"]
+const LYN_MARKS: [str; 10] = ["auth", "permission", "rate_limit", "route", "service", "admin", "job", "schedule", "boot", "public"]
+/// Blood's own, for a function of a .lynb file
+const BLOOD_MARKS: [str; 3] = ["inline", "noinline", "cold"]
 /// Names of Lyn that are services: a function that uses one needs it
-const SERVICES: [(str, str); 11] = [("Db", "lyn.Db"), ("Page", "lyn.Page"), ("Request", "lyn.Request"), ("Auth", "lyn.Auth"), ("Session", "lyn.Session"), ("Cache", "lyn.Cache"), ("Mail", "lyn.Mail"), ("Storage", "lyn.Storage"), ("Queue", "lyn.Queue"), ("Log", "lyn.Log"), ("Env", "lyn.Env")]
+const SERVICES: [(str, str); 12] = [("Db", "lyn.Db"), ("Page", "lyn.Page"), ("Request", "lyn.Request"), ("Auth", "lyn.Auth"), ("Session", "lyn.Session"), ("Cache", "lyn.Cache"), ("Mail", "lyn.Mail"), ("Storage", "lyn.Storage"), ("Queue", "lyn.Queue"), ("Live", "lyn.Live"), ("Log", "lyn.Log"), ("Env", "lyn.Env")]
 
 pub struct Built { made: Vec<Made>, shapes: Map<u64, Shape>, wired: Vec<str> }
 
@@ -123,14 +125,85 @@ fn Project.test_code(pr: Project, d: u64, mut o: Out) {
     o.put("\n")
 }
 
+/// A guard that is written wrongly would guard nothing, and nobody would notice: so every mark is read strictly
+fn Project.mark_right(pr: Project, q: Decl, m: Mark) fails { Wrong } {
+    let _ = pr
+    let how = ""
+    let texts = true
+    for a in m.args { if !a.starts_with("\"") || a.len() < 3 { texts = false } }
+    if m.bare && has(LYN_MARKS, m.name) { fail Wrong { at: m.at, end: m.end, text: "The values of @${m.name} are texts, in quotes: @${m.name}(\"...\")" } }
+    let count: u64 = 0
+    for x in q.marks { if x.name == m.name { count += 1 } }
+    if m.keys.len() > 0 && m.name != "admin" && has(LYN_MARKS, m.name) { fail Wrong { at: m.at, end: m.end, text: "@${m.name} takes no names: write only the values" } }
+    match m.name {
+        "auth" => if !texts { how = "@auth takes roles as texts, or nothing: @auth(\"admin\")" },
+        "permission" => if m.args.len() != 1 || !texts { how = "@permission takes one text: @permission(\"orders.edit\")" },
+        "rate_limit" => if m.args.len() != 1 || !texts || rate(m.args[0]) is .None { how = "@rate_limit takes how many in which time, s, m or h: @rate_limit(\"10/60s\")" },
+        "route" => {
+            let path: str = if m.args.len() == 0 { "" } else { m.args[m.args.len() - 1].clone() }
+            if !path.starts_with("\"/") || m.args.len() > 2 || (m.args.len() == 2 && !has(["\"GET\"", "\"POST\"", "\"PUT\"", "\"PATCH\"", "\"DELETE\""], m.args[0])) { how = "@route takes a method and an address: @route(\"GET\", \"/api/orders\")" }
+        }
+        "service" => if m.args.len() != 1 || !texts { how = "@service takes the name of the service: @service(\"billing\")" },
+        "job" => if m.args.len() > 1 || !texts { how = "@job takes the name of the job, or nothing: @job(\"letters\")" },
+        "schedule" => if m.args.len() != 1 || !times(m.args[0]) { how = "@schedule takes minute, hour, day, month and weekday: @schedule(\"*/5 * * * *\")" },
+        "boot" => if m.args.len() > 0 || q.params.len() > 0 { how = "@boot takes nothing, and its function gets nothing" },
+        "public" => if m.args.len() > 0 { how = "@public takes nothing" },
+        "admin" => {
+            if m.args.len() > 0 { how = "@admin takes its values by name: @admin(title: \"Orders\", type: \"table\")" }
+            for k in m.keys { if !has(["title", "label", "type", "renderer", "kind", "group", "groupOrder", "description", "icon", "order", "danger", "confirm", "submitLabel"], k.0) { how = "@admin doesn't know ${k.0}. It takes title, type, group, groupOrder, description, icon, order, danger, confirm and submitLabel" } }
+        }
+        "role" => { how = "There is no @role: write @auth(\"admin\")" }
+        "middleware" | "gate" | "migration" | "page" => { how = "@${m.name} isn't there yet in Lyn Blood" }
+        x => { if !has(BLOOD_MARKS, x) { how = "Lyn doesn't know @$x. There are auth, permission, rate_limit, route, service, admin, job, schedule, boot and public" } }
+    }
+    if how == "" && count > 1 { how = "@${m.name} stands here twice" }
+    if how == "" && q.comp && has(["route", "service", "admin", "job", "schedule", "boot"], m.name) { how = "@${m.name} belongs to a function of the server, and ${q.name} is a component" }
+    if how != "" { fail Wrong { at: m.at, end: m.end, text: how } }
+}
+/// "\"10/5m\"" -> 10 in 300 seconds
+pub fn rate(arg: str) -> Option<(u64, u64)> {
+    if arg.len() < 6 { return .None }
+    let inside: str = arg[1..(arg.len() - 1)].clone()
+    let l = inside.split("/")
+    if l.len() != 2 || l[1].len() < 2 { return .None }
+    let unit: u64 = match l[1].byte(l[1].len() - 1) { 's' => 1, 'm' => 60, 'h' => 3600, _ => 0 }
+    let max = std.text.parse_u64(l[0]) catch { _ => 0 }
+    let time = std.text.parse_u64(l[1][..(l[1].len() - 1)]) catch { _ => 0 }
+    if unit == 0 || max == 0 || time == 0 || max > 1000000000 || time > 100000 { return .None }
+    .Some((max, time * unit))
+}
+/// Five fields of numbers, lists, ranges and steps, as cron has them
+fn times(arg: str) -> bool {
+    if arg.len() < 3 || !arg.starts_with("\"") { return false }
+    let top: [u64; 5] = [59, 23, 31, 12, 7]
+    let n: u64 = 0
+    let inside: str = arg[1..(arg.len() - 1)].clone()
+    for f in inside.split(" ") {
+        if f == "" { continue }
+        if n > 4 { return false }
+        for part in f.split(",") {
+            let l = part.split("/")
+            if l.len() > 2 { return false }
+            if l.len() == 2 { let step = std.text.parse_u64(l[1]) catch { _ => 0 }; if step == 0 || step > 59 { return false } }
+            if l[0] == "*" { continue }
+            let ends = l[0].split("-")
+            if ends.len() > 2 { return false }
+            let from: u64 = if n == 2 || n == 3 { 1 } else { 0 }
+            for e in ends { let x = std.text.parse_u64(e) catch { _ => 99 }; if x > top[n] || x < from { return false }; from = x }
+        }
+        n += 1
+    }
+    n == 5
+}
+
 fn Project.function_code(pr: Project, d: u64, mut o: Out) fails { Wrong } {
     let q = pr.decls[d]
     let p = pr.files[q.file].p
     let ns = pr.files[q.file].ns.clone()
     let l: Vec<(u64, u64, str)> = []
     for m in q.marks {
+        pr.mark_right(q, m)?
         if has(LYN_MARKS, m.name) { let e = m.end; while is_space(byte_at(p.src, e)) { e += 1 }; l.push((m.at, e, "")) } // (a comment above stays at its function)
-        if has(["middleware", "gate", "migration", "page"], m.name) { fail Wrong { at: m.at, end: m.end, text: "@${m.name} isn't there yet in Lyn Blood" } }
     }
     ours_in(pr, ns, p.src, q.params_at, q.params_end, mut l)
     for a in q.params { if a.cut != a.end { l.push((a.cut, a.end, "")) } }

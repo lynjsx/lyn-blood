@@ -7,7 +7,7 @@ pub fn Out.new() -> Out { Out { text: "", segs: [] } }
 pub fn Out.put(mut o: Out, s: str) { o.text.push(s) }
 pub fn Out.take(mut o: Out, src: str, at: u64, end: u64) { if end > at { o.segs.push((o.text.len(), at, end - at)); o.text.push(src[at..end]) } }
 
-pub struct Shape { js: str, drawn: str, reactive: bool, blocks: bool, context: bool, server: bool, uses: Vec<(u64, u64)>, called: Vec<u64>, sends: Vec<(str, u64)> }
+pub struct Shape { js: str, drawn: str, reactive: bool, blocks: bool, context: bool, live: bool, server: bool, uses: Vec<(u64, u64)>, called: Vec<u64>, sends: Vec<(str, u64)> }
 
 fn blood_text(s: str) -> str {
     let o: str = "\""
@@ -769,7 +769,7 @@ pub fn Project.component_code(pr: Project, d: u64, mut o: Out) -> Shape fails { 
         js = "{$own${drawn}__lyn.register(${quoted(q.full)},{texts:{${std.text.join(cx.texts, ",")}},attrs:[${std.text.join(cx.attrs, ",")}],events:[${std.text.join(cx.events, ",")}],blocks:{${std.text.join(cx.blocks, ",")}}$shared});}\n"
     }
     for s in states { cx.sends.push((cx.vars[s].ty.clone(), cx.vars[s].from)) }
-    Shape { js, drawn: "", reactive, blocks: cx.blocks.len() > 0, context: cx.contexts.len() > 0, server: cx.server, uses: cx.uses.clone(), called: cx.called.clone(), sends: cx.sends.clone() }
+    Shape { js, drawn: "", reactive, blocks: cx.blocks.len() > 0, context: cx.contexts.len() > 0, live: cx.lives.len() > 0, server: cx.server, uses: cx.uses.clone(), called: cx.called.clone(), sends: cx.sends.clone() }
 }
 
 /// Statements of a component's body, up to its return
@@ -799,6 +799,15 @@ fn Cx.body(mut cx: Cx, pr: Project, body: Node, start: u64, states: Vec<u64>, mu
                 o.put(": ${pr.written(cx.ns, cx.vars[s].ty)} = ")
                 cx.paste(pr, cx.vars[s].init, mut o)?
                 o.put("; _d.state(\"$v\", $v)")
+                for x in cx.lives { if x.0 == v && x.1 == n.b {
+                    let ask = p.nodes[cx.vars[s].init]
+                    let g = cx.callee(pr, ask) ?? 0
+                    o.put("; { let _q = lyn.Asked.new(${quoted(pr.decls[g].full)}); ")
+                    for q in 0..ask.n { o.put("let _a$q: ${pr.written(cx.ns, pr.decls[g].params[q].ty)} = ("); cx.paste(pr, p.kids[ask.list + q], mut o)?; o.put(").clone(); _q.add(_a$q); ") }
+                    o.put("_d.live(\"$v\", ")
+                    cx.paste(pr, p.kids[p.nodes[n.b].list], mut o)?
+                    o.put(", _q) }")
+                } }
             } }
             if is_state { continue }
             if has_kind(p, n.b, K.Elem) {

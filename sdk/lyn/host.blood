@@ -24,5 +24,5 @@ pub layer Web.Live: Web needs { Host } {
 pub layer Web.Test: Web {
     fn may_draw(_name: str) -> bool { true }
     fn island(_name: str) -> u64 { 1 }
-    fn page(_what: u32, _text: str) -> str { "" }
+    fn page(what: u32, _text: str) -> str { if what == 96 { "0" } else { "" }.clone() }
 }
