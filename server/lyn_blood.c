@@ -283,11 +283,11 @@ static bool place_of(const char *msg, char *at, size_t cap, int *line) {
     return false;
 }
 
-static void tell(Call *c, int r) {
+static void tell(Call *c, int kind, int r) {
     char at[PATH_MAX] = "", what[1200] = "";
     int line = 0;
     bool there = false;
-    if (r == 3) { snprintf(what, sizeof(what), "%s", c->said.data ? c->said.data : "A value has the wrong form"); lyn_throw_at(422, what, NULL, 0); return; }
+    if (r == 3) { snprintf(what, sizeof(what), "%s", c->said.data ? c->said.data : "A value has the wrong form"); lyn_throw_at(kind == 1 ? 404 : 422, what, NULL, 0); return; } /* /teas/x, where a number stands: there is no such page */
     if (c->left && r != 1) return;
     if (r == 2 && c->status) { lyn_throw_at(c->status < 400 || c->status > 599 ? 422 : c->status, c->said.data ? c->said.data : "", NULL, 0); return; }
     if (r == 2) snprintf(what, sizeof(what), "%s", c->said.data && *c->said.data ? c->said.data : "The function ended with a failure");
@@ -325,7 +325,7 @@ static char *call(LynReqCtx *rc, const LynApp *app, bool job, uint64_t kind, voi
     if (!c->outer) watch_off();
     g_call = c->outer;
     if (r == 1) out = lynbuf_steal(&c->out);
-    else tell(c, r);
+    else tell(c, kind, r);
     if (r == 1 && !out) out = lyn_strdup("");
     lynbuf_free(&c->out); lynbuf_free(&c->said); lynbuf_free(&c->asked);
     free(c);

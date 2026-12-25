@@ -74,6 +74,12 @@ pub fn Draw.part_value<T: Wire>(mut d: Draw, v: T) { let f = d.frames.len() - 1;
 /// The text that the page shows for it
 pub fn Draw.part_shown<T: Shown>(mut d: Draw, v: T) { let f = d.frames.len() - 1; json_text(v.shown(), mut d.frames[f].props) }
 pub fn Draw.live(mut d: Draw, name: str, channel: str) { let f = d.frames.len() - 1; member(mut d.frames[f].live, name, channel) }
+/// A question to a server function as the browser names it: its name and what it gets
+pub struct Asked { priv name: str, priv args: str = "" }
+pub fn Asked.new(name: str) -> Asked { Asked { name: name.clone() } }
+pub fn Asked.add<T: Wire>(mut a: Asked, v: T) { if a.args != "" { a.args.push(",") }; v.to_wire(mut a.args) }
+pub fn Asked.key(a: Asked) -> str { "${a.name}:[${a.args}]" }
+
 /// An answer of a server function in markup that the browser draws again: it asks for the next one itself
 pub fn Draw.called<T: Wire>(mut d: Draw, key: str, v: T) {
     let f = d.frames.len() - 1

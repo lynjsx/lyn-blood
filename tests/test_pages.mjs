@@ -1,0 +1,88 @@
+// Pages with values from their address, returns that depend on state, and answers of the server in markup
+import { app, serve, open, run, check, same, done } from './lib.mjs';
+
+const dir = app('pages', {
+  'ui/pages/teas/[id].lynb': `fn Tea(id: u64) -> Node {
+    let n = state(id)
+    if id == 0 { Page.not_found() }
+    Page.title("Tea $id")
+    return <main><b>{id}</b><i>{n}</i><button onClick={() => n += 1}>+</button><u>{Request.param("id")}</u></main>
+}
+`,
+  'ui/pages/by/[name]/[kind].lynb': `fn Kind(kind: str, name: str) -> Node { <p>{name}: {kind}</p> }
+`,
+  'ui/pages/Search.lynb': `struct Row { id: u64, name: str, price: f64 }
+fn found(q: str, n: u64) -> Vec<Row> { if q == "none" { return [] }; [Row { id: n, name: "$q $n", price: 1.5 }, Row { id: n + 1, name: "<$q>", price: 2.0 }] }
+fn count(q: str) -> u64 { q.len() }
+fn half(n: u64) -> f64 { n.to_f64() / 2.0 }
+fn quiet() -> str { "not for the browser" }
+fn Search(who: str = "you") -> Node {
+    let done = state(false)
+    let q = state("a")
+    let list = state([3, 10, 2])
+    if who == "" { return <p>nobody</p> }
+    if done { return <p id="end">Thanks, {who}: {q} <button id="back" onClick={() => done = false}>back</button></p> }
+    let long = "$q!"
+    return (
+        <main>
+            <button id="done" onClick={() => done = true}>+</button>
+            <input value={q} onInput={(e) => q = e.target.value} />
+            <b>{long}</b><i>{count(q)}</i>
+            <ul>{for r in found(q, 3) { <li>{r.id} {r.name} {r.price}</li> }}</ul>
+            <ol>{for x in list { <li>{half(x)}</li> }}</ol>
+            <button id="sort" onClick={() => list.sort()}>sort</button>
+            <s>{quiet()}</s>
+        </main>
+    )
+}
+`,
+  'ui/pages/Plain.lynb': `fn twice(n: u64) -> u64 { n * 2 }
+fn Plain() -> Node { let n = state(4); return <main><b>{twice(n)}</b><button onClick={() => n += 1}>+</button></main> }
+`,
+});
+const s = await serve(dir);
+let p = await open(s, '/teas/12');
+same([p.status, p.text('main'), p.window.document.title], [200, '1212+12', 'Tea 12'], 'a value of the address, as a number', s.log);
+await p.click('button');
+same(p.text('i'), '13', 'a state begins with it');
+p.close();
+for (const at of ['/teas/0', '/teas/x', '/teas/-1', '/teas/99999999999999999999', '/teas']) same((await fetch(s.base + at)).status, 404, `${at} isn't there`, s.log);
+check((await (await fetch(s.base + '/by/ann%20%3Cb%3E/tea')).text()).includes('ann &lt;b&gt;: tea'), 'two values, by their names');
+
+p = await open(s, '/plain');
+same([p.text('b'), p.errors], ['8', []], 'an answer of the server in markup', s.log);
+await p.click('button');
+await p.until(() => p.text('b') === '10', 'the next one is asked for');
+p.close();
+p = await open(s, '/search');
+same([p.text('b'), p.text('i'), p.text('ul'), p.text('ol')], ['a!', '1', '3 a 3 1.54 <a> 2.0', '1.55.01.0'], 'drawn by the server', s.log);
+await p.type('input', 'bc');
+await p.until(() => p.text('ul') === '3 bc 3 1.54 <bc> 2.0' && p.text('i') === '2', 'lists and values that follow what is typed');
+await p.type('input', 'none');
+await p.until(() => p.text('ul') === '' && p.text('i') === '4', 'nothing found');
+await p.click('#sort');
+same(p.text('ol'), '1.01.55.0', 'sorted by number');
+await p.click('#done');
+same([p.text('#end'), p.all('main').length], ['Thanks, you: none back', 0], 'a return that depends on state');
+await p.click('#back');
+same([p.all('#end').length, p.text('b'), p.errors], [0, 'none!', []], 'and back');
+p.close();
+await s.stop();
+const list = await run(['list', dir]);
+check(/count/.test(list.out) && /found/.test(list.out) && !/quiet/.test(list.out), 'what the browser can call is said by list', list.out);
+
+const one = async (name, body, want) => {
+  const d = app(name, { 'ui/pages/Index.lynb': `fn total(n: u64) -> u64 { n }
+fn Index() -> Node {
+    let n = state(1)
+${body}
+}
+` });
+  const r = await run(['check', d]);
+  check(r.code === 1 && want.test(r.out), `refused: ${body.trim()}`, r.out);
+};
+await one('let', '    let t = total(n)\n    return <p>{t}</p>', /Index\.lynb:4.*total\(\.\.\.\) runs on the server/);
+await one('sum', '    return <p>{total(n) + 1}</p>', /Index\.lynb:4.*total\(\.\.\.\) runs on the server/);
+await one('line', '    if n == 2 { return <p>2</p> }\n    Page.title("x")\n    return <p>{n}</p>', /Index\.lynb:5.*only let and return/);
+await one('name', '    let x = 1\n    if n == 2 { return <p>{x}</p> }\n    let x = 2\n    return <p>{x}</p>', /Index\.lynb:6.*name that isn't used above/);
+done('pages');

@@ -22,6 +22,7 @@ const PIECES = [
   'let l: Vec<u64> = [3]; out = "${l[1]}"',
   'let l: Vec<u64> = []; for i in 0..5u64 { if i == 3 { continue }; l.push(i * i) }; for x in l { out.push("$x,") }',
   'let l: Vec<u64> = [1, 2, 3, 4]; l.remove(1)?; for x in l { out.push("$x,") }',
+  'let l: Vec<u64> = [9007199254740993, 10, 9, 9007199254740992, 1]; l.sort(); for x in l { out.push("$x,") }; let t: Vec<str> = ["b", "a", "é", "Z", "😀", "�", ""]; t.sort(); for x in t { out.push("$x,") }',
   'let l: Vec<u64> = [1, 2, 3, 4]; l.insert(1, 8)?; l.truncate(3); l.reverse(); for x in l { out.push("$x,") }',
   'let l: Vec<u64> = [1, 2]; l.insert(5, 8)?; out = "no"',
   'let l: Vec<u64> = [1, 2]; l.remove(2)?; out = "no"',

@@ -370,7 +370,9 @@ fn Cx.call(mut cx: Cx, pr: Project, i: u64, n: Node) -> str fails { Wrong } {
 fn Cx.ask(mut cx: Cx, pr: Project, n: Node, d: u64) -> str fails { Wrong } {
     let p = pr.files[cx.file].p
     let f = pr.decls[d]
-    if !cx.handler { fail wrong_at(n, "${f.name}(...) runs on the server, and here its answer would depend on state. Ask for it in a handler and keep the answer in a state, or compute it in a let without state") }
+    let shown = cx.asks == n.at + 1
+    if !cx.handler && !shown { fail wrong_at(n, "${f.name}(...) runs on the server, and here its answer would depend on state. Show it as it is, {${f.name}(...)}, go through it, for x in ${f.name}(...), or ask for it in a handler and keep the answer in a state") }
+    cx.asks = 0
     if f.name.contains(".") { fail wrong_at(n, "${f.name} is a method: the browser's code can only ask the server for a function that stands alone") }
     if f.generic { fail wrong_at(n, "${f.name} has a type to be filled in: the browser's code can't ask for it") }
     if n.n > f.params.len() { fail wrong_at(n, "${f.name} takes ${f.params.len()} values, here are ${n.n}") }
@@ -378,6 +380,7 @@ fn Cx.ask(mut cx: Cx, pr: Project, n: Node, d: u64) -> str fails { Wrong } {
     for j in 0..n.n {
         let k = p.nodes[p.kids[n.list + j]]
         if k.k is .Label {
+            if shown { fail wrong_at(k, "In markup, write the values for ${f.name} in their order, without names") }
             // by name: where the function has it
             let at: u64 = 99
             for q in 0..f.params.len() { if f.params[q].name == p.src[k.s..k.e] { at = q } }
@@ -390,6 +393,12 @@ fn Cx.ask(mut cx: Cx, pr: Project, n: Node, d: u64) -> str fails { Wrong } {
     for q in n.n..f.params.len() { if f.params[q].first == 0 && !is_option(f.params[q].ty) && q >= l.len() { fail wrong_at(n, "${f.name} needs a value for ${f.params[q].name}") } }
     cx.called.push(d)
     cx.server = true
+    if shown {
+        cx.sends.push((f.ret.clone(), n.at))
+        cx.count += 1
+        let site: str = if cx.loops == 0 { quoted("${f.full}#${cx.count}") } else { "null" }
+        return "__lyn.serverValue(${quoted(f.full)},[${std.text.join(l, ",")}],$site)"
+    }
     cx.awaits = true
     "(await __lyn.callServer(${quoted(f.full)},[${std.text.join(l, ",")}]))"
 }
@@ -523,6 +532,7 @@ pub fn Cx.js_list(mut cx: Cx, pr: Project, i: u64) -> str fails { Wrong } {
     }
     let t = cx.ty(pr, i)
     if !is_vec(t) { fail wrong_at(n, if t == "" { "Lyn can't tell the type of this list. Write it where the list comes from" } else { "The browser's code goes through lists and ranges; this is a $t" }) }
+    if cx.asking(pr, i) { cx.asks = n.at + 1; return "(${cx.js(pr, i)?}??[])" }
     cx.js(pr, i)?
 }
 
@@ -688,11 +698,13 @@ fn Cx.change(mut cx: Cx, pr: Project, n: Node) -> Option<str> fails { Wrong } {
     if !(f.k is .Field) || cx.callee(pr, n) is .Some(_) { return .None }
     let m = p.src[f.s..f.e].clone()
     let of = cx.ty(pr, f.a)
-    if !(is_vec(of) && has(["push", "clear", "remove", "swap_remove", "insert", "pop", "truncate", "reverse"], m)) && !(of == "str" && (m == "push" || m == "clear")) { return .None }
+    if !(is_vec(of) && has(["push", "clear", "remove", "swap_remove", "insert", "pop", "truncate", "reverse", "sort"], m)) && !(of == "str" && (m == "push" || m == "clear")) { return .None }
+    if m == "sort" && !(is_int(elem_of(of)) || elem_of(of) == "str") { fail wrong_at(n, "The browser's code sorts lists of text and whole numbers; this is a $of. Sort it in a function of the server") }
     let at = cx.place(pr, f.a)?
     let old = cx.js(pr, f.a)?
     let l: Vec<str> = [old]
     for j in 0..n.n { l.push(cx.js(pr, p.kids[n.list + j])?) }
+    if m == "sort" { l.push(if is_int(elem_of(of)) { "true" } else { "false" }) }
     if of == "str" { return .Some(cx.put(at.0, at.1, if m == "clear" { "\"\"" } else { "(${std.text.join(l, "+")})" })) }
     .Some(cx.put(at.0, at.1, "$$b.$m(${std.text.join(l, ",")})"))
 }

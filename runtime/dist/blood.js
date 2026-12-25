@@ -76,6 +76,7 @@
 
     // ---- lists and values: none is changed, each change makes a new one ----
     at(a, i) { return a[at(a, i)]; },
+    sort(a, whole) { return a.slice().sort((x, y) => whole ? ($b.lt(x, y) ? -1 : $b.lt(y, x) ? 1 : 0) : $b.cmp(x, y)); },
     get(a, i) { return num(i) && i >= 0 && i < a.length ? a[i] : null; },
     part(a, lo, hi) { if (hi === undefined) hi = a.length; if (!(num(lo) && num(hi)) || lo < 0 || hi < lo || hi > a.length) fail("Slice out of bounds: " + lo + ".." + hi + " of " + a.length); return a.slice(lo, hi); },
     many(x, n) { return new Array(n).fill(x); },

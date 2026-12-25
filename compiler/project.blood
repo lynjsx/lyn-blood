@@ -267,7 +267,7 @@ fn Parser.function(mut p: Parser, file: u64, ns: str, at: u64) -> Decl fails { W
     let last = d.ret.split(".")
     d.comp = last.len() > 0 && last[last.len() - 1] == "Node" && is_upper(byte_at(d.name, 0)) && !d.name.contains(".")
     if !p.on("{") { d.end = p.last; return d } // a function of a service
-    if d.comp { d.body = p.block()?; d.end = p.last; return d }
+    if d.comp { d.body = p.block()?; p.early(d.body); d.end = p.last; return d }
     // what Lyn can't read of an ordinary function runs on the server; Blood says what is wrong with it
     let i = p.t.at
     d.body = p.block() catch { Wrong { .. } => { p.go(i)?; p.plain = false; p.over()?; 0 } }
