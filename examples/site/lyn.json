@@ -1,0 +1,6 @@
+{
+    "name": "Tea shop",
+    "sources": ["ui", "app"],
+    "navigation": "spa",
+    "port": 8081
+}

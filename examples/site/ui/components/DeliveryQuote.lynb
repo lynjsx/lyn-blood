@@ -1,0 +1,26 @@
+fn quote_delivery(items: u64) -> str {
+    if items >= 5 { "Free delivery in 2 days" } else { "Delivery in 2 days for $$4" }
+}
+
+/// Asks the server and shows the answer. The first return depends on the state: the browser goes from one to the other
+fn DeliveryQuote() -> Node {
+    let count = state(1u64)
+    let answer = state("")
+
+    if answer != "" {
+        return (
+            <div class="delivery">
+                <strong>{answer}</strong>
+                <button type="button" onClick={() => answer = ""}>Change</button>
+            </div>
+        )
+    }
+    return (
+        <div class="delivery">
+            <strong>Delivery:</strong> {count} items
+            <button type="button" disabled={count <= 1} onClick={() => count -= 1}>Less</button>
+            <button type="button" onClick={() => count += 1}>More</button>
+            <button type="button" onClick={() => answer = quote_delivery(count)}>Ask the shop</button>
+        </div>
+    )
+}

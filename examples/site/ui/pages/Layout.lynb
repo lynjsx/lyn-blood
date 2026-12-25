@@ -1,0 +1,21 @@
+struct Line { sku: str, count: u64 }
+
+fn Layout(children: Node) -> Node {
+    Page.stylesheet("/site.css")
+    let dark = state(false)
+    let cart: Vec<Line> = context("cart", []) // the product pages change it
+
+    return (
+        <div class={if dark { "site dark" } else { "site" }}>
+            <nav>
+                <a href="/">Home</a>
+                <a href="/products">Products</a>
+                <a href="/about">About</a>
+                <span class="spacer"></span>
+                <span class="cart">Cart: {cart.len()}</span>
+                <button type="button" onClick={() => dark = !dark}>{if dark { "Light" } else { "Dark" }}</button>
+            </nav>
+            <main>{children}</main>
+        </div>
+    )
+}

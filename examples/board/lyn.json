@@ -1,0 +1,6 @@
+{
+    "name": "Sprint board",
+    "sources": ["ui"],
+    "navigation": "spa",
+    "port": 8095
+}

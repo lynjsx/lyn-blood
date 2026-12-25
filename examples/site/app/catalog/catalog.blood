@@ -1,0 +1,68 @@
+/// What the shop sells. An ordinary Blood file: pages use it as app.catalog
+namespace app.catalog
+
+pub struct Product { sku: str, name: str, price: u64, about: str } // the price in cents
+
+pub fn all() -> Vec<Product> {
+    [
+        Product { sku: "green-tea", name: "Green tea", price: 450, about: "Sencha from Shizuoka." },
+        Product { sku: "black-tea", name: "Black tea", price: 390, about: "Assam, strong and malty." },
+        Product { sku: "mug", name: "Mug", price: 1200, about: "Stoneware, 350 ml." },
+        Product { sku: "teapot", name: "Teapot", price: 3400, about: "Cast iron, 0.8 l." },
+    ]
+}
+
+pub fn find(sku: str) -> Option<Product> {
+    for p in all() { if p.sku == sku { return .Some(p.clone()) } }
+    .None
+}
+
+pub fn search(words: str, by_price: bool) -> Vec<Product> {
+    let wanted = lower(words)
+    let hits: Vec<Product> = []
+    for p in all() { if lower(p.name).contains(wanted) { hits.push(p.clone()) } }
+    hits.sort_by { a, b => if by_price { a.price.cmp(b.price) } else { a.name.cmp(b.name) } }
+    hits
+}
+
+fn lower(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() { let c = text.byte(i); out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c }) }
+    out.to_str() ?? ""
+}
+
+pub fn money(cents: u64) -> str {
+    let rest = cents % 100
+    "$$${cents / 100}.${if rest < 10 { "0" } else { "" }}$rest"
+}
+
+const HEX: str = "0123456789ABCDEF"
+
+/// A text as it stands behind the ? of an address
+pub fn in_address(text: str) -> str {
+    let out: str = ""
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { out.push(text[i..i + 1]); continue }
+        let hi = (c / 16).to_u64()
+        let lo = (c % 16).to_u64()
+        out.push("%${HEX[hi..hi + 1]}${HEX[lo..lo + 1]}")
+    }
+    out
+}
+
+test "a price has two digits behind the point" {
+    assert money(1205) == "$$12.05"
+    assert money(390) == "$$3.90"
+}
+
+test "searching looks at names, in any case" {
+    let found = search("TEA", true)
+    assert found.len() == 3
+    assert found[0].sku == "black-tea"
+    assert find("coffee") is .None
+}
+
+test "words in an address" {
+    assert in_address("<b>&") == "%3Cb%3E%26"
+}

@@ -264,6 +264,7 @@ static void add_problem(LynVal *errors, const char *file, int line, int col, con
 
 /* "[check] rejected unbound_name: h (a.blood) at a.blood:4:3\n --> ..\n  hint: .." -> the place in the .lynb file, and the words */
 static void blood_errors(const LynVal *list, const char *root, LynVal *errors) {
+    size_t placed = 0; /* one mistake brings others in the files that Lyn made: they are only named when there is nothing else */
     for (size_t i = 0; i < lyn_arr_len(list); i++) {
         const char *d = lyn_as_str(lyn_arr_get(list, i), "");
         char *first = lyn_strndup(d, strcspn(d, "\n")), file[PATH_MAX] = "";
@@ -290,7 +291,9 @@ static void blood_errors(const LynVal *list, const char *root, LynVal *errors) {
         lynbuf_appendf(&m, "%s", words);
         const char *hint = strstr(d, "hint: ");
         if (hint) lynbuf_appendf(&m, ". %.*s", (int)strcspn(hint + 6, "\n"), hint + 6);
-        if (!*file) snprintf(file, sizeof(file), "%s", root);
+        if (*file) placed++;
+        else if (placed) { lynbuf_free(&m); free(first); continue; }
+        else snprintf(file, sizeof(file), "%s", root);
         add_problem(errors, file, line > 0 ? line : 1, col, "BLOOD", m.data);
         lynbuf_free(&m);
         free(first);

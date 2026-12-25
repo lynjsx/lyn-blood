@@ -281,7 +281,12 @@ pub fn Project.build(mut pr: Project) -> Built {
                 o.take(pr.files[f].p.src, from, pr.decls[d].at)
                 from = pr.decls[d].end
                 if pr.decls[d].k is .Test { continue }
-                if !(pr.decls[d].k is .Fn) { o.take(pr.files[f].p.src, pr.decls[d].at, pr.decls[d].end); continue }
+                if !(pr.decls[d].k is .Fn) {
+                    // an enum of names alone can be compared and copied: nobody has to write that
+                    if pr.decls[d].k is .Enum && pr.decls[d].marks.len() == 0 && !pr.decls[d].generic && pr.simple(d) && !pr.files[f].p.src.contains("for ${pr.decls[d].name}") { o.put("@derive(Copy, Eq) ") }
+                    o.take(pr.files[f].p.src, pr.decls[d].at, pr.decls[d].end)
+                    continue
+                }
                 if (try pr.function_code(d, mut o)).err() is .Some(e) { pr.trouble(f, e, "LYN"); continue }
                 if !pr.decls[d].comp { continue }
                 let r = try pr.component_code(d, mut o)
@@ -393,3 +398,4 @@ fn Project.main_file(mut pr: Project, mut w: Wires) -> str {
     s.push("@export(\"lyn_bridge\") pub fn lyn_bridge(table: u64) -> i32 needs { lyn.Host } { lyn.Host.set(table); 1 }\n")
     s
 }
+fn Project.simple(pr: Project, d: u64) -> bool { for k in pr.decls[d].kinds { if k.fields.len() > 0 { return false } }; true }

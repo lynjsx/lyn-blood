@@ -1,0 +1,33 @@
+fn count(cart: Vec<ui.pages.Line>, sku: str) -> u64 {
+    for l in cart { if l.sku == sku { return l.count } }
+    0
+}
+
+fn Show(sku: str) -> Node {
+    if sku == "tea" { Page.redirect("/products/green-tea") }
+    let .Some(product) = app.catalog.find(sku) else { Page.not_found(); return }
+    Page.title(product.name)
+
+    let quantity = state(1u64)
+    let cart: Vec<ui.pages.Line> = context("cart", [])
+
+    return (
+        <article>
+            <h1>{product.name}</h1>
+            <p>{product.about}</p>
+            <p>
+                <button type="button" disabled={quantity == 1} onClick={() => quantity -= 1}>-</button>
+                <b> {quantity} </b>
+                <button type="button" onClick={() => quantity += 1}>+</button>
+                <span> {app.catalog.money(product.price)} each </span>
+                <button type="button" class="add" onClick={() => {
+                    let there = false
+                    for i in 0..cart.len() { if cart[i].sku == sku { cart[i].count += quantity; there = true } }
+                    if !there { cart.push(ui.pages.Line { sku, count: quantity }) }
+                }}>Add to cart</button>
+            </p>
+            <p class="in-cart">{if count(cart, sku) > 0 { <span>{count(cart, sku)} in your cart</span> }}</p>
+            <p><a href="/products">Back to products</a></p>
+        </article>
+    )
+}

@@ -1,0 +1,5 @@
+fn Layout(children: Node) -> Node {
+    Page.title("Sprint board")
+    Page.stylesheet("/board.css")
+    return <main>{children}</main>
+}

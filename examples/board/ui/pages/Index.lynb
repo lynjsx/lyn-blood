@@ -1,0 +1,112 @@
+// Everything on this page happens in the browser; the server only draws it the first time.
+
+enum Person { Ari, Bea, Cai, Dev }
+
+enum Sort { Added, Points, Title }
+
+struct Task { id: u64, title: str, points: u64, owner: Person, done: bool = false, notes: str = "", steps: Vec<str> = [] }
+
+fn first_tasks() -> Vec<Task> {
+    [
+        Task { id: 1, title: "Sign-up form", points: 3, owner: .Ari, notes: "Email and password; send the welcome mail.", steps: ["Markup", "Validation", "Welcome mail"] },
+        Task { id: 2, title: "Invoice export", points: 8, owner: .Bea, notes: "CSV first; PDF can wait.", steps: ["Query", "CSV writer", "Download button", "Tests"] },
+        Task { id: 3, title: "Fix the date picker", points: 1, owner: .Cai, done: true, notes: "It opened on the wrong month in January." },
+        Task { id: 4, title: "Dark mode", points: 5, owner: .Dev, notes: "Follow the system setting.", steps: ["Colors", "Toggle"] },
+    ]
+}
+
+fn count_done(tasks: Vec<Task>) -> u64 {
+    let n: u64 = 0
+    for t in tasks { if t.done { n += 1 } }
+    n
+}
+
+fn before(a: Task, b: Task, by: Sort) -> bool {
+    match by {
+        .Added => a.id < b.id,
+        .Points => a.points > b.points,
+        .Title => a.title < b.title,
+    }
+}
+
+/// Where the tasks stand in the order that is asked for. Markup calls it, so it runs in the browser, too.
+fn order(tasks: Vec<Task>, by: Sort) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..tasks.len() {
+        out.push(i)
+        let at = i
+        while at > 0 && before(tasks[out[at]], tasks[out[at - 1]], by) {
+            let other = out[at - 1]
+            out[at - 1] = out[at]
+            out[at] = other
+            at -= 1
+        }
+    }
+    out
+}
+
+fn name_of(p: Person) -> str { match p { .Ari => "Ari", .Bea => "Bea", .Cai => "Cai", .Dev => "Dev" } }
+fn label(by: Sort) -> str { match by { .Added => "Added", .Points => "Points", .Title => "Title" } }
+
+fn Index() -> Node {
+    let tasks = state(first_tasks())
+    let sort = state(Sort.Added)
+    let hide_done = state(false)
+    let open = state(0u64) // the id of the task whose details are shown
+    let draft = state("")
+    let next_id = state(5u64)
+
+    let done = count_done(tasks)
+
+    return (
+        <section class="board">
+            <header>
+                <h1>Sprint board</h1>
+                <span class="pill">{tasks.len() - done} open</span>
+                <span class="pill big">{done} done</span>
+            </header>
+
+            <div class="toolbar">
+                <span>Sort:</span>
+                {for by in [Sort.Added, Sort.Points, Sort.Title] {
+                    <button type="button" class={if sort == by { "on" } else { "" }} onClick={() => sort = by}>{label(by)}</button>
+                }}
+                <label><input type="checkbox" checked={hide_done} onChange={(e) => hide_done = e.target.checked} /> Hide done</label>
+            </div>
+
+            <ul class="tasks">
+                {for i in order(tasks, sort) {
+                    if !(hide_done && tasks[i].done) {
+                        <li key={tasks[i].id} class={if tasks[i].done { "card done" } else { "card" }}>
+                            <div class="row">
+                                <input type="checkbox" checked={tasks[i].done} aria-label={"Done: ${tasks[i].title}"} onChange={(e) => tasks[i].done = e.target.checked} />
+                                <button type="button" class="title" aria-expanded={open == tasks[i].id} onClick={() => open = if open == tasks[i].id { 0 } else { tasks[i].id }}>{tasks[i].title}</button>
+                                <span class="pill">{tasks[i].points} pts</span>
+                                <span class="avatar">{name_of(tasks[i].owner)}</span>
+                            </div>
+                            {if open == tasks[i].id {
+                                <div class="details">
+                                    <p>{tasks[i].notes}</p>
+                                    <ol>{for step in tasks[i].steps { <li>{step}</li> }}</ol>
+                                </div>
+                            }}
+                        </li>
+                    }
+                }}
+            </ul>
+
+            <form class="add" onSubmit={(e) => {
+                e.preventDefault()
+                let title = draft.trim()
+                if title != "" {
+                    tasks.push(Task { id: next_id, title, points: 2, owner: .Ari, steps: ["Plan", "Build", "Review"] })
+                    next_id += 1
+                    draft = ""
+                }
+            }}>
+                <input placeholder="New task" aria-label="New task" value={draft} onInput={(e) => draft = e.target.value} />
+                <button type="submit">Add</button>
+            </form>
+        </section>
+    )
+}
