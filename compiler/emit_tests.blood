@@ -20,7 +20,7 @@ test "what isn't possible is said, at its line" {
     assert c.starts_with("3: An event is written with a capital: onClick")
     let d = wrong(page("let n = state(1)\nreturn (<p>{if n > count() + n { count() } else { 0 }}</p>)"))
     assert d == ""
-    let e = wrong(page("let n = state(1)\nreturn (<p>{twice(n)}</p>)").replace("fn count() -> u64 { 3 }", "fn twice(n: u64) -> u64 { n * 2 }").clone())
+    let e = wrong(page("let n = state(1)\nreturn (<p>{twice(n) + 1}</p>)").replace("fn count() -> u64 { 3 }", "fn twice(n: u64) -> u64 { n * 2 }").clone())
     assert e.starts_with("4: twice(...) runs on the server, and here its answer would depend on state")
     let f = wrong(page("return (<Nope />)"))
     assert f.starts_with("3: There is no component <Nope>")
