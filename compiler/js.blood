@@ -314,6 +314,12 @@ fn Cx.call(mut cx: Cx, pr: Project, i: u64, n: Node) -> str fails { Wrong } {
         return cx.ask(pr, n, d)?
     }
     let f = p.nodes[n.a]
+    if cx.asked(pr, n) is .Some(d) {
+        let name = cx.source(pr, f.a)
+        if !cx.handler { fail wrong_at(n, "$name.run(...) asks the server: that is for a handler, onClick={() => $name.run(...)}") }
+        let q = cx.ask(pr, n, d)?
+        return "(await $$b.run($$s,${quoted(name)},async()=>$q))"
+    }
     if cx.var_of(pr, n.a) is .Some(v) { if is_fn(cx.vars[v].ty) {
         if !cx.handler { fail wrong_at(n, "${cx.vars[v].name} is a handler: it is called in a handler") }
         let l: Vec<str> = ["$$s", "$$p"]

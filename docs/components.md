@@ -138,6 +138,36 @@ fn Cards() -> Node {
 - `children: Node` is the markup between the tags.
 - A component of another folder is written with its namespace: `<ui.components.Card>`.
 
+## A question on its way
+
+A handler that calls a function of the server goes on when the answer is there. `call` is for what the page shows meanwhile, and for questions that overtake each other:
+
+```blood ui/pages/Find.lynb
+fn find_teas(word: str) -> Vec<str> fails { Refused } {
+    if word.len() > 20 { fail Refused { text: "That is too long for a tea" } }
+    let l: Vec<str> = []
+    for t in ["assam", "darjeeling", "sencha"] { if t.contains(word) { l.push(t.clone()) } }
+    l
+}
+
+fn Find() -> Node {
+    let find = call(find_teas)
+    return (
+        <main>
+            <input aria-label="Tea" onInput={(e) => find.run(e.target.value)} />
+            {if find.loading { <p>...</p> }}
+            {if find.error != "" { <p role="alert">{find.error}</p> }}
+            <ul>{for t in find.data { <li key={t}>{t}</li> }}</ul>
+        </main>
+    )
+}
+```
+
+- `call` takes the name of a function, and `find.run(...)` in a handler asks it, as often as you like. **The newest question counts**: an answer to an older one is dropped.
+- `find.data` is the last answer. Before the first one it is empty: `[]`, `""`, `0`, `false` or `.None`. For a struct you say what it is: `call(order, Order { .. })`. What the page shows from the start is a second value, too: `call(find_teas, find_teas("") catch { _ => [] })`.
+- `find.loading`, `find.error` (`""` if all is well), `find.status` (`"idle"`, `"loading"`, `"success"`, `"error"`) and `find.code` (200, the status of a `Refused`, or 0 without an answer).
+- `find.run(...)` never ends the handler: what went wrong is `find.error`. The next line runs when the answer is there.
+
 ## A state for the whole page
 
 `context("name", first)` is a state that every component with the same name shares:

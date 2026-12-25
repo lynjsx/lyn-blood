@@ -439,6 +439,15 @@ fn Cx.changes(cx: Cx, pr: Project, i: u64, mut l: Vec<(u64, u64, str)>) fails { 
     for h in cx.hoist { if h.0 == i { l.push((n.at, n.end, h.1.clone())); return } }
     if n.k is .Elem { fail wrong_at(n, "Markup in the middle of an expression: write if, for or match around it") }
     if n.k is .Name { let w = p.src[n.s..n.e].clone(); if has(OURS, w) && cx.find(w, n.at) is .None && pr.find("${cx.ns}.$w") is .None { l.push((n.s, n.s, "lyn.")) } }
+    if cx.asked(pr, n) is .Some(d) {
+        // find.run(word) is find_teas(word), and what fails there is find.error
+        if !cx.handler { fail wrong_at(n, "${cx.source(pr, i)} asks the server from the browser: that is for a handler. What the page needs at once is a call of the function itself, as the first value") }
+        let g = pr.decls[d]
+        l.push((n.at, p.nodes[n.a].end, "{ let _ = ${if g.fails.len() > 0 { "try " } else { "" }}${g.full}"))
+        l.push((n.end, n.end, " }"))
+        for j in 0..n.n { cx.changes(pr, p.kids[n.list + j], mut l)? }
+        return
+    }
     if n.k is .Call && p.src[n.at..n.end].starts_with("Db.") && cx.find("Db", n.at) is .None { pr.db_call(cx.file, n.at, p.src.len(), mut l) }
     if n.k is .PVariant && p.src.byte(n.at) != '.' { ours_in(pr, cx.ns, p.src, n.at, n.e, mut l) }
     if n.k is .Let && n.x != 0 { ours_in(pr, cx.ns, p.src, n.x, n.y, mut l) }
@@ -477,8 +486,11 @@ fn Cx.checked(mut cx: Cx, pr: Project, i: u64, gets: str, mut o: Out) fails { Wr
     for name in seen { o.put("let $name = $name.clone(); ") }
     o.put("try { ")
     let l: Vec<(u64, u64, str)> = []
+    let was = cx.handler
+    cx.handler = true
     cx.changes(pr, n.a, mut l)?
     cx.copies(pr, n.a, false, mut l)
+    cx.handler = was
     l = sorted(l)
     let b = p.nodes[n.a]
     let from = b.at
@@ -801,7 +813,11 @@ fn Cx.body(mut cx: Cx, pr: Project, body: Node, start: u64, states: Vec<u64>, mu
                 o.put("let ")
                 o.take(p.src, n.s, n.e)
                 o.put(": ${pr.written(cx.ns, cx.vars[s].ty)} = ")
-                cx.paste(pr, cx.vars[s].init, mut o)?
+                let ask: Option<u64> = .None
+                for r in cx.runs { if r.0 == n.end { ask = .Some(r.1) } }
+                if ask is .Some(_) { o.put("lyn.Call.new(") }
+                if cx.vars[s].init == 0 { o.put(first_of(pr.decls[ask ?? 0].ret)) } else { cx.paste(pr, cx.vars[s].init, mut o)? }
+                if ask is .Some(_) { o.put(")") }
                 o.put("; _d.state(\"$v\", $v)")
                 for x in cx.lives { if x.0 == v && x.1 == n.b {
                     let ask = p.nodes[cx.vars[s].init]

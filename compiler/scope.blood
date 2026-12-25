@@ -52,6 +52,7 @@ pub struct Cx {
     called: Vec<u64>
     contexts: Vec<(str, str)>  // a state that all of the page share, and its name for them
     lives: Vec<(str, u64)>     // a state that follows a channel, and its live(channel, f(x))
+    runs: Vec<(u64, u64)>      // a state made by call(f): where it begins, and f
     helpers: Vec<(u64, str)>   // functions of the app that the browser runs itself, and their form there ("": being made)
     asks: u64          // the call of a server function whose answer the markup shows: 1 + where it begins
     loops: u64         // in how many lists
@@ -64,7 +65,7 @@ pub struct Cap { k: C, node: u64, name: str, items: Vec<u64>, parent: u64, text:
 
 pub fn Cx.new(pr: Project, decl: u64, browser: bool) -> Cx {
     let d = pr.decls[decl]
-    Cx { file: d.file, ns: pr.files[d.file].ns.clone(), decl, browser, vars: [], depth: 0, capture: !browser, handler: false, calls: false, caps: [], cap: 0, hoist: [], slots: Map.new(), texts: [], attrs: [], events: [], blocks: [], els: 0, count: 0, uses: [], arrow: "Event", inner: 0, awaits: false, server: false, sends: [], called: [], contexts: [], lives: [], helpers: [], asks: 0, loops: 0 }
+    Cx { file: d.file, ns: pr.files[d.file].ns.clone(), decl, browser, vars: [], depth: 0, capture: !browser, handler: false, calls: false, caps: [], cap: 0, hoist: [], slots: Map.new(), texts: [], attrs: [], events: [], blocks: [], els: 0, count: 0, uses: [], arrow: "Event", inner: 0, awaits: false, server: false, sends: [], called: [], contexts: [], lives: [], runs: [], helpers: [], asks: 0, loops: 0 }
 }
 pub fn Cx.n(cx: Cx, pr: Project, i: u64) -> Node { pr.files[cx.file].p.nodes[i] }
 pub fn Cx.kid(cx: Cx, pr: Project, n: Node, i: u64) -> Node { let k = pr.files[cx.file].p.kids[n.list + i]; pr.files[cx.file].p.nodes[k] }
@@ -190,6 +191,18 @@ fn Cx.walk(mut cx: Cx, pr: Project, i: u64, end: u64) fails { Wrong } {
                         cx.called.push(d ?? 0)
                         cx.server = true
                         cx.bind(name, V.State, n.end, end, if given != "" { given } else { g.ret.clone() }, p.kids[c.list + 1], true)
+                        return
+                    }
+                    if f == "call" && cx.find("call", c.at) is .None && pr.lookup(cx.ns, "call") is .None {
+                        let how = "call(...) takes the name of a server function: let $name = call(find_teas). A handler asks with $name.run(...), and the page shows $name.data, $name.loading and $name.error"
+                        let d: Option<u64> = if c.n > 0 && c.n < 3 { pr.lookup(cx.ns, cx.path(pr, p.kids[c.list])) } else { .None }
+                        if d is .None { fail wrong_at(c, how) }
+                        let g = pr.decls[d ?? 0]
+                        if !(g.k is .Fn) || g.comp || g.generic || g.name.contains(".") { fail wrong_at(c, how) }
+                        if cx.browser { fail wrong_at(c, "call(...) in a component that the browser draws isn't there yet: use it in the component around it and pass the value on") }
+                        if c.n == 1 && first_of(g.ret) == "" { fail wrong_at(c, "Write what $name.data is before the first answer, a ${g.ret}: call(${g.name}, ...)") }
+                        cx.runs.push((n.end, d ?? 0))
+                        cx.bind(name, V.State, n.end, end, "lyn.Call<${g.ret}>", if c.n == 2 { p.kids[c.list + 1] } else { 0 }, true)
                         return
                     }
                     if (f == "state" && cx.find("state", c.at) is .None) || shared {
@@ -332,6 +345,7 @@ fn Cx.names(mut cx: Cx, pr: Project, i: u64, ty: str, from: u64, until: u64, ini
 }
 pub fn tuple_args(ty: str) -> Vec<str> { if ty.starts_with("(") { type_args("<${ty[1..(ty.len() - 1)]}>") } else { [] } }
 pub fn Project.kind_type(pr: Project, ty: str, kind: str, of: str) -> str {
+    if ty.starts_with("lyn.Call<") { return match of { "data" => elem_of(ty), "loading" => "bool", "error" | "status" => "str", "code" => "u64", _ => "" } }
     if is_option(ty) { return if kind == "Some" { elem_of(ty) } else { "" } }
     if pr.find(ty) is .Some(d) {
         for f in pr.decls[d].fields { if f.name == of { return f.ty.clone() } }
@@ -440,6 +454,20 @@ pub fn Cx.path(cx: Cx, pr: Project, i: u64) -> str {
 
 fn event_type(name: str) -> str {
     if has(["target", "currentTarget"], name) { "Event" } else if has(["checked", "ctrlKey", "shiftKey", "altKey", "metaKey"], name) { "bool" } else if has(["value", "key", "code", "name", "id", "type"], name) { "str" } else if has(["clientX", "clientY", "offsetX", "offsetY", "deltaY", "button", "scrollTop", "scrollLeft"], name) { "f64" } else { "" }
+}
+
+/// find.run(...), where find is a call(find_teas): the function it asks
+pub fn Cx.asked(cx: Cx, pr: Project, n: Node) -> Option<u64> {
+    let p = pr.files[cx.file].p
+    if !(n.k is .Call) { return .None }
+    let f = p.nodes[n.a]
+    if !(f.k is .Field) || p.src[f.s..f.e] != "run" { return .None }
+    if cx.var_of(pr, f.a) is .Some(v) { for r in cx.runs { if r.0 == cx.vars[v].from { return .Some(r.1) } } }
+    .None
+}
+/// What an answer is before there is one, as Blood writes it
+pub fn first_of(ty: str) -> str {
+    if is_vec(ty) { "[]" } else if is_option(ty) { ".None" } else if is_int(ty) { "0" } else { match ty { "str" => "\"\"", "f64" => "0.0", "bool" => "false", "()" => "()", _ => "" } }
 }
 
 /// The function of the app that a call means: by its name, or as a method of a type of the app

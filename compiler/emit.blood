@@ -298,6 +298,7 @@ struct Wires { done: Vec<str>, out: Map<str, str>, pains: Vec<(u64, Wrong)> }
 fn Wires.want(mut w: Wires, pr: Project, ty: str, file: u64, at: u64) {
     if ty == "" || is_plain(ty) || ty == "()" || ty == "#int" || ty == "lyn.Node" || has(w.done, ty) { return }
     w.done.push(ty.clone())
+    if ty.starts_with("lyn.Call<") { w.want(pr, elem_of(ty), file, at); return }
     if ty.starts_with("Vec<") || is_option(ty) {
         let e = elem_of(ty)
         if is_option(ty) && is_option(e) { w.pains.push((file, Wrong { at, end: at + 1, text: "An Option of an Option can't travel between the server and the browser: both of its nothings would be the same there" })) }

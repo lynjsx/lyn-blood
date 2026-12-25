@@ -87,6 +87,20 @@ pub fn Asked.new(name: str) -> Asked { Asked { name: name.clone() } }
 pub fn Asked.add<T: Wire>(mut a: Asked, v: T) { if a.args != "" { a.args.push(",") }; v.to_wire(mut a.args) }
 pub fn Asked.key(a: Asked) -> str { "${a.name}:[${a.args}]" }
 
+/// let find = call(find_teas): a question on its way. A handler asks with find.run(...); the newest question counts
+pub struct Call<T> { data: T, loading: bool, error: str, status: str, code: u64 }
+pub fn Call.new<T>(move first: T) -> Call<T> { Call<T> { data: first, loading: false, error: "", status: "idle", code: 0 } }
+impl<T: Wire> Wire for Call<T> {
+    fn to_wire(x: Call<T>, mut out: str) {
+        out.push("{\"data\":")
+        x.data.to_wire(mut out)
+        out.push(",\"loading\":${x.loading},\"error\":")
+        x.error.to_wire(mut out)
+        out.push(",\"status\":\"${x.status}\",\"code\":${x.code}}")
+    }
+    fn from_wire(_c: std.json.Cursor) -> Call<T> fails { Unfit } { fail Unfit { at: "something other than a call, which stays on its page" } }
+}
+
 /// An answer of a server function in markup that the browser draws again: it asks for the next one itself
 pub fn Draw.called<T: Wire>(mut d: Draw, key: str, v: T) {
     let f = d.frames.len() - 1

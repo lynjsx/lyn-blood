@@ -24,7 +24,22 @@
   const num = (x) => typeof x === "number";
   const at = (a, i) => num(i) && i >= 0 && i < a.length ? i : fail("Index out of bounds: " + i + " of " + a.length);
 
+  const asked = new WeakMap(); // the newest question of each call(...) of a component
+
   const $b = {
+    // find.run(word): what the page shows meanwhile and afterwards. An answer to an older question is dropped
+    async run(s, name, ask) {
+      if (!asked.has(s)) asked.set(s, {});
+      const all = asked.get(s), no = all[name] = (all[name] || 0) + 1;
+      const put = (x) => { if (all[name] === no) s[name] = Object.assign({}, s[name], x); };
+      const q = ask();
+      put({ loading: true, status: "loading", error: "", code: 0 });
+      try { const data = await q; put({ data, loading: false, status: "success", code: 200 }); }
+      catch (f) {
+        put({ loading: false, status: "error", error: f.message, code: f.status || 0 });
+        if (f.trap) throw f;
+      }
+    },
     // std.text.parse_u64 and its like: the whole text is the number, or it is a failure
     parse(s, t) {
       const word = t === "f64" && /^([+-]?)(?:(inf(?:inity)?)|nan)$/i.exec(s);
