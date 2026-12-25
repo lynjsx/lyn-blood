@@ -78,6 +78,7 @@ LynServed lyn_serve_app(LynReqCtx *rc, uint32_t what, const LynVal *a, LynBuf *o
             lynbuf_free(&b);
             break;
         }
+        case 25: Page_stylesheet(text(a, 0)); break;
         case 30: put_text(out, req_param(text(a, 0))); break;
         case 31: put_text(out, req_query(text(a, 0))); break;
         case 32: put_text(out, req_header(text(a, 0))); break;

@@ -119,7 +119,7 @@ fn Project.function_code(pr: Project, d: u64, mut o: Out) fails { Wrong } {
     let ns = pr.files[q.file].ns.clone()
     let l: Vec<(u64, u64, str)> = []
     for m in q.marks {
-        if has(LYN_MARKS, m.name) { l.push((m.at, m.end, "")) }
+        if has(LYN_MARKS, m.name) { let e = m.end; while is_space(byte_at(p.src, e)) { e += 1 }; l.push((m.at, e, "")) } // (a comment above stays at its function)
         if has(["middleware", "gate", "migration", "page"], m.name) { fail Wrong { at: m.at, end: m.end, text: "@${m.name} isn't there yet in Lyn Blood" } }
     }
     ours_in(pr, ns, p.src, q.params_at, q.params_end, mut l)

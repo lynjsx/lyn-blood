@@ -1,0 +1,52 @@
+/// Signing up, in and out. The accounts are in the table users, which a file in database/migrations makes. "auth" in lyn.json
+/// names it, so every request looks its account up again. The pages /register, /login and /dashboard call these functions.
+namespace app.accounts
+
+pub struct Account { id: u64, name: str, email: str, role: str }
+struct Row { id: u64, password_hash: str }
+
+/// Who is signed in; nobody: id 0
+pub fn me() -> Account { Auth.user<Account>() ?? Account { id: 0, name: "", email: "", role: "" } }
+
+@rate_limit("10/300s")
+pub fn register(name: str, email: str, password: str) fails { Refused } {
+    let name = name.trim().clone()
+    let email = email.trim().clone()
+    if name == "" || name.len() > 80 { fail Refused { text: "Please give your name, up to 80 characters." } }
+    if !email.contains("@") || email.len() > 200 { fail Refused { text: "This is no email address." } }
+    if password.len() < 8 || password.len() > 200 { fail Refused { text: "A password has 8 characters or more." } }
+    // hashed before the look: it takes as long when the account is there already
+    let hash = Auth.hash(password)
+    let r = Db.run("INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)", (name, email, hash)) catch {
+        _ => fail Refused { text: "There is an account with this email already. Sign in instead." }
+    }
+    Auth.login(r.id.to_u64())
+}
+
+@rate_limit("10/300s")
+pub fn sign_in(email: str, password: str) fails { Refused } {
+    let row: Option<Row> = Db.first("SELECT id, password_hash FROM users WHERE email = ?", email.trim().clone())
+    // Without an account it takes as long, so that the time doesn't tell which accounts exist
+    let hash: str = match row { .Some(r) => r.password_hash.clone(), .None => "" }
+    if !Auth.verify(password, hash) { fail Refused { text: "Wrong email or password." } }
+    if row is .Some(r) { Auth.login(r.id) }
+}
+
+pub fn sign_out() { Auth.logout() }
+
+test "an account is made once" {
+    register("Ann", "ann@example.com", "correct horse")?
+    assert me().name == "Ann"
+    let said = ""
+    register("Ann", "ann@example.com", "correct horse") catch { Refused { text, .. } => said = text.clone() }
+    assert said == "There is an account with this email already. Sign in instead."
+}
+test "a wrong password" {
+    register("Ann", "ann@example.com", "correct horse")?
+    sign_out()
+    let said = ""
+    sign_in("ann@example.com", "wrong") catch { Refused { text, .. } => said = text.clone() }
+    assert said == "Wrong email or password."
+    sign_in("ann@example.com", "correct horse")?
+    assert me().email == "ann@example.com"
+}

@@ -1,0 +1,19 @@
+namespace app.items
+
+pub struct Item { id: u64, name: str, done: bool }
+
+pub fn all() -> Vec<Item> { Db.all("SELECT id, name, done FROM items ORDER BY id", ()) }
+
+pub fn find(id: u64) -> Option<Item> { Db.first("SELECT id, name, done FROM items WHERE id = ?", id) }
+
+pub fn add(name: str) -> Item {
+    let r = Db.run("INSERT INTO items (name) VALUES (?)", name)
+    Item { id: r.id.to_u64(), name: name.clone(), done: false }
+}
+
+test "an item that was added is found" {
+    let tea = add("Tea")
+    let found = find(tea.id)
+    assert found.is_some()
+    assert all().len() == 1
+}

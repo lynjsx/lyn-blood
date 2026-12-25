@@ -24,6 +24,7 @@
 /* What follows a command: opts are the options that it takes, with = when a value comes with one; most: how many other words */
 typedef struct { const char *name, *args, *opts; int most; const char *what; } Command;
 static const Command COMMANDS[] = {
+    {"new", "<dir> [--minimal|--api|--saas]", "--default --minimal --api --saas --preset= --ext=", 1, "a new app; without an option it has sign-in and a dashboard. --ext=" LYN_EXT_SHORT_NAME ": its files end in " LYN_EXT_SHORT},
     {"serve", "[dir] [--port N] [--host A] [--split]", "--port= --host= --split --replicas= --service=", 1, "the server; changed files are on the page at once. --split: a process for each @service"},
     {"check", "[dir]", "", 1, "compiles everything and names every mistake"},
     {"test", "[dir] [--only=NAME]", "--only=", 1, "runs the test blocks of the app, each with a database of its own in memory"},
@@ -34,6 +35,9 @@ static const Command COMMANDS[] = {
     {"migrate", "[dir]", "--back", 1, "runs what is in database/migrations (.sql) and hasn't run"},
     {"migrate:rollback", "[dir]", "", 1, "undoes the last batch (also: migrate --back)"},
     {"migrate:status", "[dir]", "", 1, "which have run"},
+    {"make:page", "<name> [dir]", "", 2, "a new page: About, shop/PriceList, teas/[id]"},
+    {"make:component", "<Name> [dir]", "", 2, "a new component"},
+    {"make:migration", "<name> [dir]", "", 2, "a new migration: create_notes"},
     {"schedule:list", "[dir]", "", 1, "the functions with @schedule"},
     {"schedule:run", "[dir]", "", 1, "runs those that are due in this minute"},
     {"schedule:work", "[dir]", "", 1, "runs each task when it is due, until you stop it"},
@@ -318,6 +322,24 @@ static int new_app(const Args *a) {
     return 0;
 }
 
+static int make(const Args *a) {
+    if (!a->words) return usage(a);
+    const char *what = a->cmd->name + 5, *dir = folder(a, 1);
+    if (!dir) return 1;
+    LynPaths *pp = malloc(sizeof(LynPaths));
+    lyn_paths_resolve(dir, NULL, pp, true);
+    char out[PATH_MAX], why[PATH_MAX + 300];
+    bool ok = strcmp(what, "page") == 0 ? lyn_make_page(pp, a->word[0], out, sizeof(out), why, sizeof(why))
+            : strcmp(what, "component") == 0 ? lyn_make_component(pp, a->word[0], out, sizeof(out), why, sizeof(why))
+            : lyn_make_migration(pp, a->word[0], out, sizeof(out), why, sizeof(why));
+    if (!ok) fprintf(stderr, "%s\n", why); else printf("Made %s\n", lyn_paths_rel(pp, out));
+    char *tool = lyn_command_name();
+    if (ok && strcmp(what, "migration") == 0) printf("Write what it does, then run it: %s migrate\n", tool);
+    free(tool);
+    free(pp);
+    return ok ? 0 : 1;
+}
+
 static bool has_page(const LynApp *app, const char *path) {
     for (size_t i = 0; i < lyn_arr_len(app->routes); i++) if (strcmp(lyn_obj_get_str(lyn_arr_get(app->routes, i), "path", ""), path) == 0) return true;
     return false;
@@ -403,6 +425,7 @@ int lynb_main(int argc, char **argv) {
     if (strcmp(cmd, "ui:add") == 0) return ui_add(a);
     if (strncmp(cmd, "migrate", 7) == 0) return migrate(a);
     if (strcmp(cmd, "make:crud") == 0) return make_crud(a);
+    if (strncmp(cmd, "make:", 5) == 0) return make(a);
     if (strcmp(cmd, "compile") == 0) {
         if (!a->words) return usage(a);
         LynCompileResult *cr = lyn_compile_file(a->word[0]);

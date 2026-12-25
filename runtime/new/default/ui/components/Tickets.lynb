@@ -1,0 +1,28 @@
+/// The buttons and the total work in the browser; the order goes to the server function below.
+fn Tickets(price: u64) -> Node {
+    let quantity = state(2u64)
+    let answer = state("")
+    let total = quantity * price
+
+    return (
+        <div>
+            <button type="button" disabled={quantity == 0} onClick={() => quantity -= 1}>-</button>
+            <span> {quantity} tickets </span>
+            <button type="button" onClick={() => quantity += 1}>+</button>
+            <p>Total: ${total}</p>
+            <button type="button" onClick={() => answer = order_tickets(quantity)}>Order</button>
+            {if answer != "" { <p>{answer}</p> }}
+        </div>
+    )
+}
+
+/// Everybody may call this one, because the button above does. `@auth` in front of it is for people who are signed in.
+fn order_tickets(quantity: u64) -> str {
+    if quantity < 1 || quantity > 20 { return "Order between 1 and 20 tickets." }
+    "Ordered: $quantity tickets"
+}
+
+test "an order has 1 to 20 tickets" {
+    assert order_tickets(2) == "Ordered: 2 tickets"
+    assert order_tickets(21) == "Order between 1 and 20 tickets."
+}

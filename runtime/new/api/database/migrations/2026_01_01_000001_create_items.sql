@@ -1,0 +1,7 @@
+CREATE TABLE items (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    done INTEGER NOT NULL DEFAULT 0
+);
+-- down
+DROP TABLE items;

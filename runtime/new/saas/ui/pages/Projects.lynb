@@ -1,0 +1,60 @@
+struct Project { id: u64, name: str }
+
+/// Of who is signed in: every statement below asks for it, so nobody sees or changes the projects of somebody else
+fn my_projects() -> Vec<Project> { Db.all("SELECT id, name FROM projects WHERE user_id = ? ORDER BY id DESC", app.accounts.me().id) }
+
+@auth
+fn Projects() -> Node {
+    Page.title("Projects")
+    let list = state(my_projects())
+    let name = state("")
+    let problem = state("")
+    return (
+        <section>
+            <h1>Your projects</h1>
+            <form onSubmit={(e) => {
+                e.preventDefault()
+                list = add_project(name) catch { Refused { text, .. } => { problem = text; return } }
+                name = ""
+                problem = ""
+            }}>
+                <label>Name <input type="text" name="name" required value={name} onInput={(e) => name = e.target.value} /></label>
+                <button type="submit">Add</button>
+            </form>
+            {if problem != "" { <p role="alert">{problem}</p> }}
+            {if list.is_empty() { <p>None yet.</p> }}
+            <ul>
+                {for p in list {
+                    <li key={p.id}>{p.name} <button type="button" onClick={() => list = delete_project(p.id)}>Delete</button></li>
+                }}
+            </ul>
+            <p><a href="/dashboard">Dashboard</a></p>
+        </section>
+    )
+}
+
+@auth
+@rate_limit("60/60s")
+fn add_project(name: str) -> Vec<Project> fails { Refused } {
+    if name.trim() == "" || name.len() > 200 { fail Refused { text: "A project has a name of up to 200 characters" } }
+    Db.run("INSERT INTO projects (user_id, name) VALUES (?, ?)", (app.accounts.me().id, name))
+    my_projects()
+}
+
+@auth
+fn delete_project(id: u64) -> Vec<Project> fails { Refused } {
+    let r = Db.run("DELETE FROM projects WHERE id = ? AND user_id = ?", (id, app.accounts.me().id))
+    if r.changes != 1 { fail Refused { text: "You have no such project", status: 404 } }
+    my_projects()
+}
+
+test "everybody sees their own" {
+    app.accounts.register("Ann", "ann@example.com", "correct horse")?
+    let list = add_project("A garden")?
+    assert list.len() == 1
+    app.accounts.register("Bob", "bob@example.com", "battery staple")?
+    assert my_projects().len() == 0
+    let said = ""
+    let _ = delete_project(list[0].id) catch { Refused { text, .. } => { said = text.clone(); my_projects() } }
+    assert said == "You have no such project"
+}

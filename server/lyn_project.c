@@ -1257,7 +1257,7 @@ bool lyn_app_scaffold_new(const char *target_dir, const char *preset, const char
     lynbuf_appendf(&cfg,
         "{\n"
         "    \"name\": %s,\n"
-        "    \"sources\": [\"ui\"],\n"
+        "    \"sources\": [\"ui\", \"app\"],\n"
         "    \"pages\": \"ui/pages\",\n"
         "    \"components\": \"ui/components\",\n"
         "    \"extension\": \"%s\",\n"

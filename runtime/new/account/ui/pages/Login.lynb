@@ -1,0 +1,23 @@
+fn Login() -> Node {
+    if Auth.signed_in() { Page.redirect("/dashboard") }
+    Page.title("Sign in")
+    let email = state("")
+    let password = state("")
+    let problem = state("")
+    return (
+        <section>
+            <h1>Sign in</h1>
+            <form onSubmit={(e) => {
+                e.preventDefault()
+                app.accounts.sign_in(email, password) catch { Refused { text, .. } => { problem = text; return } }
+                Page.go("/dashboard")
+            }}>
+                <label>Email <input type="email" name="email" autocomplete="username" required value={email} onInput={(e) => email = e.target.value} /></label>
+                <label>Password <input type="password" name="password" autocomplete="current-password" required value={password} onInput={(e) => password = e.target.value} /></label>
+                <button type="submit">Sign in</button>
+            </form>
+            {if problem != "" { <p role="alert">{problem}</p> }}
+            <p>No account yet? <a href="/register">Sign up</a></p>
+        </section>
+    )
+}

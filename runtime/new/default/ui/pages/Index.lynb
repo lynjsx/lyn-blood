@@ -1,0 +1,11 @@
+/// The page /. Its title is the name in lyn.json, until it has one of its own: Page.title("Tickets")
+fn Index() -> Node {
+    return (
+        <section>
+            <h1>It works</h1>
+            <p>This page is ui/pages/Index.lynb. Change it and the browser shows it at once.</p>
+            <Tickets price={25} />
+            <p><a href="/register">Sign up</a> or <a href="/login">sign in</a> to see <a href="/dashboard">your dashboard</a>.</p>
+        </section>
+    )
+}

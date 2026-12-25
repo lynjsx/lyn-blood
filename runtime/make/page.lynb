@@ -1,0 +1,8 @@
+fn __NAME__() -> Node {
+    Page.title("__TITLE__")
+    return (
+        <section>
+            <h1>__TITLE__</h1>
+        </section>
+    )
+}

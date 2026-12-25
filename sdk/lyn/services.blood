@@ -105,6 +105,9 @@ pub service Page { fn ask(what: u32, args: str) -> str }
 pub layer Page.Live: Page needs { Host } { fn ask(what: u32, args: str) -> str { told(what, args) } }
 pub fn Page.title(text: str) needs { Page } { let _ = Page.ask(20, one(text)) }
 pub fn Page.description(text: str) needs { Page } { let _ = Page.ask(24, one(text)) }
+pub fn Page.stylesheet(address: str) needs { Page } { let _ = Page.ask(25, one(address)) }
+/// In a handler: goes to another page
+pub fn Page.go(to: str) needs { Page } { let _ = Page.ask(22, one(to)) }
 pub fn Page.status(code: u32) needs { Page } { let _ = Page.ask(21, "$code") }
 /// Another page instead of this one. Only addresses of this site; the rest of the function doesn't run
 pub fn Page.redirect(to: str) needs { Page } { let _ = Page.ask(22, one(to)) }
@@ -133,7 +136,7 @@ pub fn Auth.user<T: Wire>() -> Option<T> needs { Auth } {
 }
 pub fn Auth.signed_in() -> bool needs { Auth } { Auth.ask(48, "") == "true" }
 /// Signs in the account of this id, after its password was verified
-pub fn Auth.login(id: u64) -> bool needs { Auth } { Auth.ask(41, "$id") == "true" }
+pub fn Auth.login(id: u64) needs { Auth } { if Auth.ask(41, "$id") != "true" { let _ = Auth.ask(9, two("", "There is no account $id to sign in")) } }
 pub fn Auth.logout() needs { Auth } { let _ = Auth.ask(42, "") }
 pub fn Auth.can(permission: str) -> bool needs { Auth } { Auth.ask(43, one(permission)) == "true" }
 pub fn Auth.hash(password: str) -> str needs { Auth } { text_of(Auth.ask(44, one(password))) }

@@ -469,6 +469,7 @@ static bool run_tests(LynApp *app, const char *dir, LynVal *errors) {
     const char *passed = out.data ? strstr(out.data, "passed=") : NULL;
     if (g_ended == 127) add_problem(errors, app->root_dir, 1, 1, "BLOOD", "Blood wasn't found. Lyn needs exactly Blood " LYN_BLOOD_VERSION);
     else {
+        if (!ok && out.data && strstr(out.data, "no matching tests")) { puts("0 passed, 0 failed"); lynbuf_free(&out); return !g_test_name; }
         char *said = !ok && out.data ? without_noise(out.data) : NULL;
         if (said) print_places(said);
         free(said);

@@ -16,6 +16,9 @@
 #include "lyn_ascii.h"
 
 #include <limits.h>
+#include <errno.h>
+#include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -534,6 +537,44 @@ LynVal *lyn_eval_function(LynReqCtx *rc, const char *fn_name, const LynVal *args
                              http_status_out, err_buf, err_cap);
 }
 
+/* A text of an address or a form as a value of the type that the function wants */
+static LynVal *text_as(const LynVal *p, const char *s) {
+    const char *t = lyn_obj_get_str(p, "type", "any");
+    const size_t n = strlen(s);
+    char *end = NULL;
+    if (strcmp(t, "int") == 0 && n && n < 21) {
+        errno = 0;
+        long long v = strtoll(s, &end, 10);
+        if (!*end && !errno && !isspace((unsigned char)*s) && *s != '+') return lyn_int(v);
+    }
+    if (strcmp(t, "float") == 0 && n) { double d = strtod(s, &end); if (!*end && isfinite(d) && !isspace((unsigned char)*s)) return lyn_double(d); }
+    if (strcmp(t, "bool") == 0) { if (strcmp(s, "true") == 0 || strcmp(s, "1") == 0) return lyn_bool(true); if (strcmp(s, "false") == 0 || strcmp(s, "0") == 0) return lyn_bool(false); }
+    return lyn_str(s); /* (what doesn't fit is refused below) */
+}
+/* What a function with @route gets: a parameter is a part of the address, else a field of the body, else behind the ? */
+static LynVal *endpoint_args(const LynVal *params, char *err, size_t cap) {
+    LynVal *out = lyn_arr();
+    const LynVal *body = lyn_arr_len(params) ? req_body() : NULL;
+    for (size_t i = 0; i < lyn_arr_len(params); i++) {
+        const LynVal *p = lyn_arr_get(params, i);
+        const char *name = lyn_obj_get_str(p, "name", ""), *s = req_param(name);
+        const LynVal *in = body && body->type == LYN_OBJ ? lyn_obj_get(body, name) : NULL;
+        LynVal *v = NULL;
+        if (s && *s) v = text_as(p, s);
+        else if (in) v = in->type == LYN_STR ? text_as(p, in->u.s.ptr) : lyn_clone(in);
+        else if ((s = req_query(name)) && *s) v = text_as(p, s);
+        if (!check_param_type(p, v) || (!v && !lyn_obj_get_bool(p, "optional", false))) {
+            const char *t = lyn_obj_get_str(p, "type", "");
+            snprintf(err, cap, v ? "%s has to be %s" : "%s is missing", name, strcmp(t, "int") == 0 ? "a whole number" : strcmp(t, "float") == 0 ? "a number" : strcmp(t, "bool") == 0 ? "true or false" : "text");
+            lyn_free(v);
+            lyn_free(out);
+            return NULL;
+        }
+        lyn_arr_push(out, v ? v : lyn_null()); /* (the function has a value of its own for null) */
+    }
+    return out;
+}
+
 LynVal *lyn_eval_endpoint(LynReqCtx *rc, const LynVal *ep_ast, int *status, char *err, size_t cap) {
     if (status) *status = 200;
     const char *fn_name = lyn_obj_get_str(ep_ast, "fn", "");
@@ -565,7 +606,10 @@ LynVal *lyn_eval_endpoint(LynReqCtx *rc, const LynVal *ep_ast, int *status, char
     LynReqCtx *prev = lyn_cur_rc();
     lyn_req_no_error(rc);
     lyn_set_cur_rc(rc);
-    LynVal *res = lyn_app_run_endpoint(rc, fn);
+    LynVal *args = endpoint_args(lyn_obj_get(ep_ast, "params"), err, cap);
+    if (!args) { lyn_set_cur_rc(prev); if (status) *status = 422; return NULL; }
+    LynVal *res = lyn_app_run_rpc(rc, (LynRpcFn)(void *)fn, args);
+    lyn_free(args);
     lyn_set_cur_rc(prev);
     if (rc->err_status) {
         if (status) *status = rc->err_status;

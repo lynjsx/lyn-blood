@@ -32,7 +32,7 @@ test "sessions, accounts and mail" {
     assert visits() == 2
     assert me() == "guest"
     Db.run("INSERT INTO users (id, email) VALUES (7, 'a@example.com')", ())
-    assert Auth.login(7)
+    Auth.login(7)
     assert me() == "a@example.com"
     assert letter("b@example.com")
     assert lyn.letters()[0] == "b@example.com: Hello: A letter"

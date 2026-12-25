@@ -1,0 +1,58 @@
+@auth
+fn Settings() -> Node {
+    Page.title("Settings")
+    let user = app.accounts.me()
+    let name = state(user.name)
+    let old = state("")
+    let password = state("")
+    let said = state("")
+    let problem = state("")
+    return (
+        <section>
+            <h1>Your settings</h1>
+            <p>{user.email}</p>
+            <form onSubmit={(e) => {
+                e.preventDefault()
+                problem = ""
+                said = rename_me(name) catch { Refused { text, .. } => { problem = text; return } }
+            }}>
+                <label>Name <input type="text" name="name" required value={name} onInput={(e) => name = e.target.value} /></label>
+                <button type="submit">Save</button>
+            </form>
+            <form onSubmit={(e) => {
+                e.preventDefault()
+                said = ""
+                change_password(old, password) catch { Refused { text, .. } => { problem = text; return } }
+                Page.go("/login")
+            }}>
+                <label>Password now <input type="password" name="old" autocomplete="current-password" required value={old} onInput={(e) => old = e.target.value} /></label>
+                <label>New password, 8 characters or more <input type="password" name="password" autocomplete="new-password" minlength="8" required value={password} onInput={(e) => password = e.target.value} /></label>
+                <button type="submit">Change password</button>
+            </form>
+            {if said != "" { <p>{said}</p> }}
+            {if problem != "" { <p role="alert">{problem}</p> }}
+            <p><a href="/dashboard">Dashboard</a></p>
+        </section>
+    )
+}
+
+@auth
+@rate_limit("20/60s")
+fn rename_me(name: str) -> str fails { Refused } {
+    if name.trim() == "" || name.len() > 80 { fail Refused { text: "A name of up to 80 characters, please" } }
+    Db.run("UPDATE users SET name = ? WHERE id = ?", (name, app.accounts.me().id))
+    "Saved."
+}
+
+/// It signs the account out everywhere, here too
+@auth
+@rate_limit("5/300s")
+fn change_password(old: str, password: str) fails { Refused } {
+    let id = app.accounts.me().id
+    let hash = Db.value<str>("SELECT password_hash FROM users WHERE id = ?", id) ?? ""
+    if !Auth.verify(old, hash) { fail Refused { text: "The password now is another one" } }
+    if password.len() < 8 || password.len() > 200 { fail Refused { text: "The new password needs 8 characters or more" } }
+    let made = Auth.hash(password)
+    Db.run("UPDATE users SET password_hash = ? WHERE id = ?", (made, id))
+    Auth.end_sessions(id)
+}

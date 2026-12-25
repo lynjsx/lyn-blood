@@ -179,6 +179,16 @@ fn Cx.walk(mut cx: Cx, pr: Project, i: u64, end: u64) fails { Wrong } {
             let live = n.b != 0 && cx.live(pr, n.b)
             cx.bind(name, V.Let, n.end, end, if given != "" { given } else if n.b != 0 { cx.settled(pr, n.b) } else { "" }, n.b, live)
         }
+        .Catch | .Try => {
+            cx.walk(pr, n.a, end)?
+            for j in 0..n.n {
+                let arm = p.nodes[p.kids[n.list + j]]
+                let q = p.nodes[arm.a]
+                if q.k is .PName { cx.names(pr, arm.a, "str", q.end, arm.end, 0, true)? }
+                if q.k is .PVariant { for k in 0..q.n { let f = p.nodes[p.kids[q.list + k]]; if f.k is .Label { let t: str = if p.src[f.s..f.e] == "status" { "u32" } else { "str" }; cx.names(pr, f.a, t, q.end, arm.end, 0, true)? } } }
+                cx.walk(pr, arm.c, arm.end)?
+            }
+        }
         .For => {
             cx.walk(pr, n.a, end)?
             let body = p.nodes[n.c]

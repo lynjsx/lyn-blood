@@ -181,6 +181,7 @@ pub fn Cx.js(mut cx: Cx, pr: Project, i: u64) -> str fails { Wrong } {
         }
         .Closure | .Arrow => cx.closure(pr, n)?
         .Question => { if !cx.handler { fail wrong_at(n, "? belongs into a handler or a function of the server") }; cx.js(pr, n.a)? }
+        .Catch | .Try => fail wrong_at(n, "In the browser's code a catch stands in a line of its own: let x = ... catch { ... }, x = ... catch { ... }, or try { ... } catch { ... }")
         _ => fail wrong_at(n, "Lyn can't take ${n_text(p.src[n.at..n.end].clone())} over into the browser's code. Put it into a function of the server and call that")
     }
 }
@@ -317,6 +318,7 @@ fn Cx.call(mut cx: Cx, pr: Project, i: u64, n: Node) -> str fails { Wrong } {
     let of = cx.ty(pr, f.a)
     if of == "" && cx.var_of(pr, f.a) is .None {
         let whole = cx.path(pr, n.a)
+        if whole == "Page.go" && cx.handler && n.n == 1 { return "__lyn.navigate(${cx.js(pr, p.kids[n.list])?})" }
         if whole != "" { fail wrong_at(n, "$whole(...) is a matter of the server. Put it into a function, and call that") }
     }
     let a = cx.js(pr, f.a)?
@@ -432,6 +434,7 @@ pub fn Cx.tail(mut cx: Cx, pr: Project, i: u64, to: str) -> str fails { Wrong } 
         }
         .Let => {
             if n.b == 0 { return "let ${js_name(p.src[n.s..n.e].clone())};" }
+            if cx.n(pr, n.b).k is .Catch && n.a == 0 { let name = js_name(p.src[n.s..n.e].clone()); return "let $name;${cx.tail(pr, n.b, "$name=")?}" }
             if cx.taken(pr, n.b)? is .Some(t) {
                 if n.a == 0 { return "let ${js_name(p.src[n.s..n.e].clone())}=${t.0};${t.1}" }
                 if cx.n(pr, n.a).k is .PAny { return t.1.clone() }
@@ -497,6 +500,7 @@ pub fn Cx.tail(mut cx: Cx, pr: Project, i: u64, to: str) -> str fails { Wrong } 
             if cx.change(pr, n)? is .Some(s) { return s }
             "$to${cx.js(pr, i)?};"
         }
+        .Catch | .Try if cx.handler => cx.caught(pr, n, to)?
         .Question if cx.handler => cx.tail(pr, n.a, to)? // what fails stops the handler
         .Elem => fail wrong_at(n, "Markup in a handler goes nowhere: change a state, and show it with it")
         _ => "$to${cx.js(pr, i)?};"
@@ -611,12 +615,50 @@ fn Cx.assign(mut cx: Cx, pr: Project, n: Node) -> str fails { Wrong } {
     if a.k is .Name && cx.word(pr, a) == "_" { return "${cx.js(pr, n.b)?};" }
     if cx.ty(pr, a.a) == "Event" && a.k is .Field { return "${cx.js(pr, n.a)?}=${cx.js(pr, n.b)?};" }
     let at = cx.place(pr, n.a)?
+    if op == "=" && cx.n(pr, n.b).k is .Catch {
+        // a way with an index in it is worked out before
+        cx.count += 1
+        let t = "_${cx.count}"
+        return "let $t;${cx.tail(pr, n.b, "$t=")?}${cx.put(at.0, at.1, t)}"
+    }
     if op == "=" { let v = cx.js(pr, n.b)?; return cx.put(at.0, at.1, v) }
     let old = cx.js(pr, n.a)?
     let v = cx.js(pr, n.b)?
     let ty = cx.ty(pr, n.a)
     let r = cx.compute(op[..(op.len() - 1)], old, v, ty, n)?
     cx.put(at.0, at.1, r)
+}
+/// f(x) catch { Refused { text, .. } => .., _ => .. }: what the server said, or that it couldn't be asked
+fn Cx.caught(mut cx: Cx, pr: Project, n: Node, to: str) -> str fails { Wrong } {
+    let p = pr.files[cx.file].p
+    if n.k is .Try && !n.flag { fail wrong_at(n, "try without catch isn't possible in the browser's code: write a catch { ... } behind it") }
+    let out: str = "try{${cx.tail(pr, n.a, to)?}}catch(_f){"
+    let all = false
+    for j in 0..n.n {
+        let arm = p.nodes[p.kids[n.list + j]]
+        let q = p.nodes[arm.a]
+        if arm.b != 0 { fail wrong_at(arm, "An if behind a failure: write it behind the =>") }
+        if j > 0 { out.push("else ") }
+        if q.k is .PAny || q.k is .PName {
+            all = true
+            out.push("{${if q.k is .PName { "let ${js_name(p.src[q.s..q.e].clone())}=_f.message;" } else { "" }}${cx.tail(pr, arm.c, to)?}}")
+            continue
+        }
+        let name = p.src[q.s..q.e].clone()
+        if name != "Refused" { fail wrong_at(q, "The browser hears of a Refused, and nothing of what else went wrong on the server: write Refused { text, .. }, or _ for everything") }
+        let binds: str = ""
+        for k in 0..q.n {
+            let f = p.nodes[p.kids[q.list + k]]
+            let of = if f.k is .Label { p.src[f.s..f.e] } else { "" }
+            let b = p.nodes[if f.k is .Label { f.a } else { p.kids[q.list + k] }]
+            if of != "text" && of != "status" { fail wrong_at(f, "A Refused has text and status") }
+            if b.k is .PName { binds.push("let ${js_name(p.src[b.s..b.e].clone())}=_f.${if of == "text" { "message" } else { "status" }};") }
+        }
+        out.push("if(_f.status>=400&&_f.status<500){$binds${cx.tail(pr, arm.c, to)?}}")
+    }
+    if !all { out.push("else throw _f;") }
+    out.push("}")
+    out
 }
 /// let x = xs.remove(0)?: what is taken out, and the line that takes it out
 fn Cx.taken(mut cx: Cx, pr: Project, i: u64) -> Option<(str, str)> fails { Wrong } {

@@ -1,0 +1,25 @@
+fn Register() -> Node {
+    if Auth.signed_in() { Page.redirect("/dashboard") }
+    Page.title("Sign up")
+    let name = state("")
+    let email = state("")
+    let password = state("")
+    let problem = state("")
+    return (
+        <section>
+            <h1>Sign up</h1>
+            <form onSubmit={(e) => {
+                e.preventDefault()
+                app.accounts.register(name, email, password) catch { Refused { text, .. } => { problem = text; return } }
+                Page.go("/dashboard")
+            }}>
+                <label>Name <input type="text" name="name" autocomplete="name" required value={name} onInput={(e) => name = e.target.value} /></label>
+                <label>Email <input type="email" name="email" autocomplete="username" required value={email} onInput={(e) => email = e.target.value} /></label>
+                <label>Password, 8 characters or more <input type="password" name="password" autocomplete="new-password" minlength="8" required value={password} onInput={(e) => password = e.target.value} /></label>
+                <button type="submit">Sign up</button>
+            </form>
+            {if problem != "" { <p role="alert">{problem}</p> }}
+            <p>You have an account? <a href="/login">Sign in</a></p>
+        </section>
+    )
+}

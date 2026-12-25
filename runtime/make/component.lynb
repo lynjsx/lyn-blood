@@ -1,0 +1,9 @@
+fn __NAME__(title: str) -> Node {
+    let open = state(true)
+    return (
+        <section>
+            <button type="button" onClick={() => open = !open}>{title}</button>
+            {if open { <p>Here is what it shows.</p> }}
+        </section>
+    )
+}

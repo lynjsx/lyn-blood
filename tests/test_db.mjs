@@ -63,13 +63,14 @@ struct Row { id: u64, password: str }
 fn sign_up(email: str, password: str) -> bool {
     let r = Db.run("INSERT INTO users (email, password, name) VALUES (?, ?, 'New')", (email, Auth.hash(password)))
     Auth.login(r.id.to_u64())
+    true
 }
 @rate_limit("5/60s")
 fn sign_in(email: str, password: str) -> bool {
     let row: Option<Row> = Db.first("SELECT id, password FROM users WHERE email = ?", email)
     let hash = match row { .Some(r) => r.password.clone(), .None => "" }
     if !Auth.verify(password, hash) { return false }
-    match row { .Some(r) => Auth.login(r.id), .None => false }
+    match row { .Some(r) => { Auth.login(r.id); true }, .None => false }
 }
 fn sign_out() { Auth.logout() }
 @auth

@@ -313,6 +313,8 @@ fn Cx.changes(cx: Cx, pr: Project, i: u64, mut l: Vec<(u64, u64, str)>) fails { 
     for h in cx.hoist { if h.0 == i { l.push((n.at, n.end, h.1.clone())); return } }
     if n.k is .Elem { fail wrong_at(n, "Markup in the middle of an expression: write if, for or match around it") }
     if n.k is .Name { let w = p.src[n.s..n.e].clone(); if has(OURS, w) && cx.find(w, n.at) is .None && pr.find("${cx.ns}.$w") is .None { l.push((n.s, n.s, "lyn.")) } }
+    if n.k is .Call && p.src[n.at..n.end].starts_with("Db.") && cx.find("Db", n.at) is .None { pr.db_call(cx.file, n.at, p.src.len(), mut l) }
+    if n.k is .PVariant && p.src.byte(n.at) != '.' { ours_in(pr, cx.ns, p.src, n.at, n.e, mut l) }
     if n.k is .Let && n.x != 0 { ours_in(pr, cx.ns, p.src, n.x, n.y, mut l) }
     for k in below(p, i) { cx.changes(pr, k, mut l)? }
 }

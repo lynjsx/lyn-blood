@@ -1,0 +1,6 @@
+struct Pong { ok: bool }
+
+/// GET /api/ping. An app without pages: every .lynb file below ui/ may have endpoints.
+@route("GET", "/api/ping")
+@public
+fn ping() -> Pong { Pong { ok: true } }

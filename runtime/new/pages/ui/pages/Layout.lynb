@@ -1,0 +1,5 @@
+/// What every page has around it
+fn Layout(children: Node) -> Node {
+    Page.stylesheet("/style.css")
+    <main>{children}</main>
+}

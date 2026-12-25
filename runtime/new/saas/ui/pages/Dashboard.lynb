@@ -1,0 +1,15 @@
+/// Only for who is signed in: everybody else is sent to /login
+@auth
+fn Dashboard() -> Node {
+    Page.title("Dashboard")
+    let user = app.accounts.me()
+    let mine = Db.value<u64>("SELECT COUNT(*) FROM projects WHERE user_id = ?", user.id) ?? 0
+    return (
+        <section>
+            <h1>Hello, {user.name}</h1>
+            <p>You have {mine} projects.</p>
+            <p><a href="/projects">Your projects</a> · <a href="/settings">Your settings</a></p>
+            <button type="button" onClick={() => { app.accounts.sign_out(); Page.go("/login") }}>Sign out</button>
+        </section>
+    )
+}

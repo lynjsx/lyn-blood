@@ -1,0 +1,19 @@
+/// Try it: lynb migrate, then curl http://127.0.0.1:8080/api/items
+@route("GET", "/api/items")
+@public
+fn list_items() -> Vec<app.items.Item> { app.items.all() }
+
+@route("GET", "/api/items/{id}")
+@public
+fn show_item(id: u64) -> app.items.Item fails { Refused } {
+    app.items.find(id) ?? fail Refused { text: "There is no such item", status: 404 }
+}
+
+/// Only people who are signed in may add one. The parameter is a field of the body: {"name": "Tea"}
+@route("POST", "/api/items")
+@auth
+fn add_item(name: str) -> app.items.Item fails { Refused } {
+    if name == "" { fail Refused { text: "An item needs a name" } }
+    Page.status(201)
+    app.items.add(name)
+}

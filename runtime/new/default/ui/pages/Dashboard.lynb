@@ -1,0 +1,13 @@
+/// Only for who is signed in: everybody else is sent to /login
+@auth
+fn Dashboard() -> Node {
+    Page.title("Dashboard")
+    let user = app.accounts.me()
+    return (
+        <section>
+            <h1>Hello, {user.name}</h1>
+            <p>You are signed in as {user.email}. This page is ui/pages/Dashboard.lynb.</p>
+            <button type="button" onClick={() => { app.accounts.sign_out(); Page.go("/login") }}>Sign out</button>
+        </section>
+    )
+}
