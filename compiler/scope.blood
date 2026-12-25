@@ -43,7 +43,8 @@ pub struct Cx {
     blocks: Vec<str>
     els: u64
     count: u64
-    uses: Vec<str>
+    uses: Vec<(u64, u64)>  // components that the browser draws, and where they stand
+    arrow: str             // what a handler gets: "Event", or what the component says that it belongs to
     inner: u64         // in how many parts that the browser draws itself
     awaits: bool
     server: bool
@@ -58,7 +59,7 @@ pub struct Cap { k: C, node: u64, name: str, items: Vec<u64>, parent: u64, text:
 
 pub fn Cx.new(pr: Project, decl: u64, browser: bool) -> Cx {
     let d = pr.decls[decl]
-    Cx { file: d.file, ns: pr.files[d.file].ns.clone(), decl, browser, vars: [], depth: 0, capture: !browser, handler: false, calls: false, caps: [], cap: 0, hoist: [], slots: Map.new(), texts: [], attrs: [], events: [], blocks: [], els: 0, count: 0, uses: [], inner: 0, awaits: false, server: false, sends: [], called: [] }
+    Cx { file: d.file, ns: pr.files[d.file].ns.clone(), decl, browser, vars: [], depth: 0, capture: !browser, handler: false, calls: false, caps: [], cap: 0, hoist: [], slots: Map.new(), texts: [], attrs: [], events: [], blocks: [], els: 0, count: 0, uses: [], arrow: "Event", inner: 0, awaits: false, server: false, sends: [], called: [] }
 }
 pub fn Cx.n(cx: Cx, pr: Project, i: u64) -> Node { pr.files[cx.file].p.nodes[i] }
 pub fn Cx.kid(cx: Cx, pr: Project, n: Node, i: u64) -> Node { let k = pr.files[cx.file].p.kids[n.list + i]; pr.files[cx.file].p.nodes[k] }
@@ -67,6 +68,10 @@ pub fn Cx.word(cx: Cx, pr: Project, n: Node) -> str { pr.files[cx.file].p.src[n.
 pub fn Cx.source(cx: Cx, pr: Project, i: u64) -> str { let n = cx.n(pr, i); pr.files[cx.file].p.src[n.at..n.end].clone() }
 pub fn Cx.ident(cx: Cx, pr: Project, i: u64) -> str { let n = cx.n(pr, i); if n.k is .Name { cx.word(pr, n) } else { "" } }
 pub fn wrong_at(n: Node, text: str) -> Wrong { Wrong { at: n.at, end: n.end, text: text.clone() } }
+
+/// u64 -> (): a handler that a component gets
+pub fn is_fn(ty: str) -> bool { ty.contains("->") }
+pub fn fn_arg(ty: str) -> str { let a: str = ty.split("->")[0].trim().clone(); if a == "()" { return "" }; if a.starts_with("(") && a.ends_with(")") && !a.contains(",") { return a[1..(a.len() - 1)].clone() }; a }
 
 /// The nodes right below a node, in the order of the source
 pub fn below(p: Parser, i: u64) -> Vec<u64> {
@@ -179,6 +184,17 @@ fn Cx.walk(mut cx: Cx, pr: Project, i: u64, end: u64) fails { Wrong } {
             let live = n.b != 0 && cx.live(pr, n.b)
             cx.bind(name, V.Let, n.end, end, if given != "" { given } else if n.b != 0 { cx.settled(pr, n.b) } else { "" }, n.b, live)
         }
+        .Elem => {
+            let d: Option<u64> = if is_tag(cx, pr, n) { pr.component(cx.ns, cx.word(pr, n)) } else { .None }
+            for j in 0..n.n {
+                let a = p.nodes[p.kids[n.list + j]]
+                if a.a == 0 { continue }
+                if d is .Some(k) { for q in pr.decls[k].params { if q.name == p.src[a.s..a.e] && is_fn(q.ty) { cx.arrow = fn_arg(q.ty) } } }
+                cx.walk(pr, a.a, end)?
+                cx.arrow = "Event"
+            }
+            for j in 0..n.c { cx.walk(pr, p.kids[n.b + j], end)? }
+        }
         .Catch | .Try => {
             cx.walk(pr, n.a, end)?
             for j in 0..n.n {
@@ -224,7 +240,7 @@ fn Cx.walk(mut cx: Cx, pr: Project, i: u64, end: u64) fails { Wrong } {
             let taken = cx.closure_types(pr, i, end)
             for j in 0..n.n {
                 let q = p.nodes[p.kids[n.list + j]]
-                let ty: str = if q.x != 0 { pr.type_name(cx.ns, p.src[q.x..q.y]) } else if n.k is .Arrow { "Event" } else if j < taken.len() { taken[j].clone() } else { "" }
+                let ty: str = if q.x != 0 { pr.type_name(cx.ns, p.src[q.x..q.y]) } else if n.k is .Arrow { cx.arrow.clone() } else if j < taken.len() { taken[j].clone() } else { "" }
                 { let name = p.src[q.s..q.e].clone(); cx.bind(name, V.Arg, q.end, n.end, ty, 0, true) }
             }
             cx.depth += 1

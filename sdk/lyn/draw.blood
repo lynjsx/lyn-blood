@@ -44,6 +44,7 @@ pub fn Target.reset(t: Target) { let _ = t }
 pub struct Never { over: bool = true }
 pub fn Draw.never(d: Draw) -> bool { let _ = d; false }
 pub fn Draw.event(d: Draw) -> Event { let _ = d; Event {} }
+pub fn Draw.nothing<T>(d: Draw) -> Option<T> { let _ = d; .None }
 pub fn Draw.over(d: Draw) fails { Never } { if d.inner == 18446744073709551615 { fail Never {} } }
 
 pub fn Draw.raw(mut d: Draw, s: str) { d.out.push(s) }

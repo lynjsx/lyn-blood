@@ -7,7 +7,7 @@ pub fn Out.new() -> Out { Out { text: "", segs: [] } }
 pub fn Out.put(mut o: Out, s: str) { o.text.push(s) }
 pub fn Out.take(mut o: Out, src: str, at: u64, end: u64) { if end > at { o.segs.push((o.text.len(), at, end - at)); o.text.push(src[at..end]) } }
 
-pub struct Shape { js: str, drawn: str, reactive: bool, blocks: bool, server: bool, uses: Vec<str>, called: Vec<u64>, sends: Vec<(str, u64)> }
+pub struct Shape { js: str, drawn: str, reactive: bool, blocks: bool, server: bool, uses: Vec<(u64, u64)>, called: Vec<u64>, sends: Vec<(str, u64)> }
 
 fn blood_text(s: str) -> str {
     let o: str = "\""
@@ -142,7 +142,13 @@ fn Cx.tag(mut cx: Cx, pr: Project, n: Node) -> u64 fails { Wrong } {
             let a = p.nodes[p.kids[n.list + j]]
             let w = p.src[a.s..a.e].clone()
             let there = w == "key"
-            for q in pr.decls[d].params { if q.name == w { there = true } }
+            for q in pr.decls[d].params {
+                if q.name != w { continue }
+                there = true
+                let arrow = a.a != 0 && p.nodes[a.a].k is .Arrow
+                if is_fn(q.ty) && !arrow { fail wrong_at(a, "$w takes a handler: $w={(value) => ...}") }
+                if arrow && !is_fn(q.ty) { fail wrong_at(a, "$w takes a value, no handler") }
+            }
             if !there { fail wrong_at(a, "<$name> has no $w") }
         }
         return d
@@ -246,14 +252,98 @@ fn Cx.part(mut cx: Cx, pr: Project, i: u64) -> str fails { Wrong } {
             let was = cx.cap
             let v = cx.js(pr, i)?
             cx.cap = was
+            if cx.ty(pr, i) == "lyn.Node" { return "$$r.push($v);" }
             "$$r.push(${cx.shown_js(pr, i, v)?});"
         }
     }
 }
 
+/// <Panel title={name}>..</Panel> where the browser draws: __pe.c(its form for the browser, what it gets, what is inside, key)
+fn Cx.drawn_child(mut cx: Cx, pr: Project, n: Node) -> str fails { Wrong } {
+    let p = pr.files[cx.file].p
+    let d = cx.tag(pr, n)?
+    cx.uses.push((d, n.s))
+    let list: Vec<str> = []
+    let key: str = "undefined"
+    for j in 0..n.n {
+        let a = p.nodes[p.kids[n.list + j]]
+        if p.src[a.s..a.e] != "key" { continue }
+        if a.a == 0 { fail wrong_at(a, "key needs a value") }
+        let was = cx.cap
+        key = if p.nodes[a.a].k is .Words { js_text(p.texts[p.nodes[a.a].a]) } else { cx.js(pr, a.a)? }
+        cx.cap = was
+    }
+    for q in pr.decls[d].params {
+        if q.name == "children" && q.ty == "lyn.Node" { continue }
+        let found = false
+        for j in 0..n.n {
+            let a = p.nodes[p.kids[n.list + j]]
+            if p.src[a.s..a.e] != q.name { continue }
+            found = true
+            let v: str = if a.a == 0 { "true" } else if p.nodes[a.a].k is .Words { js_text(p.texts[p.nodes[a.a].a]) }
+                else if p.nodes[a.a].k is .Arrow { cx.handles(pr, a.a)? }
+                else { let was = cx.cap; let x = cx.js(pr, a.a)?; cx.cap = was; x }
+            list.push("${quoted(q.name)}:$v")
+        }
+        if found || is_fn(q.ty) { continue }
+        if q.first != 0 { let c = Cx.new(pr, d, true); list.push("${quoted(q.name)}:${c.js(pr, q.first)?}") }
+        else if is_option(q.ty) { list.push("${quoted(q.name)}:null") }
+        else if q.ty != "lyn.Node" { fail Wrong { at: n.s, end: n.e, text: "<${cx.word(pr, n)}> needs ${q.name}={...}" } }
+    }
+    let kids: str = "undefined"
+    if n.c > 0 {
+        kids = "$$b.kids(($$r)=>{"
+        for j in 0..n.c { kids.push(cx.part(pr, p.kids[n.b + j])?) }
+        kids.push("})")
+    }
+    "__pe.c(${drawn_name(pr.decls[d].full)},{${std.text.join(list, ",")}},$kids,$key)"
+}
+fn drawn_name(full: str) -> str { "C$$${full.replace(".", "$$")}" }
+
+/// The form of a component for the browser, which draws it itself: {name, init, render}
+fn Project.drawn(pr: Project, d: u64) -> (str, Cx) fails { Wrong } {
+    let q = pr.decls[d]
+    let cx = Cx.new(pr, d, true)
+    cx.begin(pr)?
+    let init: str = "const $$s={};"
+    let states = false
+    let body = cx.n(pr, q.body)
+    let render = cx.drawn_body(pr, body, mut init, mut states)?
+    let first: str = if states { "init:($$p)=>{${init}return $$s;}," } else { "" }
+    ("const ${drawn_name(q.full)}={name:${quoted(q.full)},${first}render:($$s,$$p)=>{$render}};\n", cx)
+}
+fn Cx.drawn_body(mut cx: Cx, pr: Project, body: Node, mut init: str, mut states: bool) -> str fails { Wrong } {
+    let p = pr.files[cx.file].p
+    let out: str = ""
+    for j in 0..body.n {
+        let k = p.kids[body.list + j]
+        let n = p.nodes[k]
+        if n.k is .Let && n.b != 0 {
+            let state = false
+            for v in 0..cx.vars.len() { if cx.vars[v].what is .State && cx.vars[v].from == n.end { state = true; init.push("${cx.vars[v].js}=${cx.js(pr, cx.vars[v].init)?};") } }
+            if state { states = true; continue }
+            let s = cx.tail(pr, k, "")?
+            init.push(s)
+            out.push(s)
+            continue
+        }
+        if n.k is .If && has_kind(p, k, K.Return) {
+            let none: str = ""
+            let c = cx.condition(pr, n.a)?
+            let binds = cx.is_binds(pr, n.a)?
+            out.push("if($c){$binds${cx.drawn_body(pr, p.nodes[n.b], mut none, mut states)?}}")
+            if none != "" || n.c != 0 { fail wrong_at(n, "Here the return needs an if of its own, without else and without a let or state in it") }
+            continue
+        }
+        if n.k is .Return || j + 1 == body.n { return "${out}return $$b.kids(($$r)=>{${cx.part(pr, if n.k is .Return { n.a } else { k })?}});" }
+        fail wrong_at(n, "This line belongs to the server: ${n_text(p.src[n.at..n.end].clone())}")
+    }
+    out
+}
+
 fn Cx.element(mut cx: Cx, pr: Project, n: Node) -> str fails { Wrong } {
     let p = pr.files[cx.file].p
-    if is_tag(cx, pr, n) { fail Wrong { at: n.s, end: n.e, text: "A component in a part of the page that the browser draws isn't possible yet. Put it outside of the if or for, or write its markup here" } }
+    if is_tag(cx, pr, n) { return cx.drawn_child(pr, n)? }
     let out: str = "__pe.h(${quoted(cx.word(pr, n))},"
     let some = false
     let list: str = "{"
@@ -332,12 +422,20 @@ pub fn ours_in(pr: Project, ns: str, src: str, at: u64, end: u64, mut l: Vec<(u6
 
 /// A handler runs in the browser, but it is Blood: it stands in the page's function too, where it never runs, so that Blood
 /// checks every type and name in it. In a handler values are copies, and what fails stops it: that is added here.
-fn Cx.checked(mut cx: Cx, pr: Project, i: u64, mut o: Out) fails { Wrong } {
+fn Cx.checked(mut cx: Cx, pr: Project, i: u64, gets: str, mut o: Out) fails { Wrong } {
     let p = pr.files[cx.file].p
     let n = p.nodes[i]
     if !(n.k is .Arrow) { return }
-    o.put("if _d.never() { ")
-    if n.n == 1 { let q = p.nodes[p.kids[n.list]]; o.put("let "); o.take(p.src, q.s, q.e); o.put(" = _d.event(); ") }
+    if gets == "Event" {
+        o.put("if _d.never() { ")
+        if n.n == 1 { let q = p.nodes[p.kids[n.list]]; o.put("let "); o.take(p.src, q.s, q.e); o.put(" = _d.event(); ") }
+    } else if n.n == 1 {
+        if gets == "" { fail wrong_at(n, "This handler gets nothing: write () => ...") }
+        let q = p.nodes[p.kids[n.list]]
+        o.put("if _d.nothing<$gets>() is .Some(_g) { let ")
+        o.take(p.src, q.s, q.e)
+        o.put(" = _g.clone(); ")
+    } else { o.put("if _d.never() { ") }
     let seen: Vec<str> = []
     cx.outside(pr, n.a, n.at, mut seen)
     for name in seen { o.put("let $name = $name.clone(); ") }
@@ -353,7 +451,7 @@ fn Cx.checked(mut cx: Cx, pr: Project, i: u64, mut o: Out) fails { Wrong } {
     o.put("; _d.over()? } catch { _ => {} } }; ")
 }
 fn Cx.outside(cx: Cx, pr: Project, i: u64, before: u64, mut seen: Vec<str>) {
-    if cx.var_of(pr, i) is .Some(v) { let x = cx.vars[v]; if x.from <= before && x.ty != "lyn.Node" && !has(seen, x.name) { seen.push(x.name.clone()) } }
+    if cx.var_of(pr, i) is .Some(v) { let x = cx.vars[v]; if x.from <= before && x.ty != "lyn.Node" && !is_fn(x.ty) && !has(seen, x.name) { seen.push(x.name.clone()) } }
     for k in below(pr.files[cx.file].p, i) { cx.outside(pr, k, before, mut seen) }
 }
 fn Cx.copies(cx: Cx, pr: Project, i: u64, held: bool, mut l: Vec<(u64, u64, str)>) {
@@ -380,7 +478,7 @@ fn Cx.dup(cx: Cx, pr: Project, i: u64, mut l: Vec<(u64, u64, str)>) {
     let n = p.nodes[i]
     match n.k {
         .Label => { if p.nodes[n.a].at != n.at { cx.dup(pr, n.a, mut l) } }
-        .Name => { if cx.var_of(pr, i) is .Some(_) { l.push((n.end, n.end, ".clone()")) } }
+        .Name => { if cx.var_of(pr, i) is .Some(v) { if !is_fn(cx.vars[v].ty) { l.push((n.end, n.end, ".clone()")) } } }
         .Field | .Index => {
             let k = i
             while p.nodes[k].k is .Field || p.nodes[k].k is .Index { k = p.nodes[k].a }
@@ -427,7 +525,7 @@ pub fn Cx.show(mut cx: Cx, pr: Project, i: u64, mut r: Raw, mut o: Out, root: bo
             let tag = cx.word(pr, n)
             r.t.push("<$tag")
             if root { r.flush(mut o); o.put("_d.root($state); ") }
-            for j in 0..n.n { let a = p.nodes[p.kids[n.list + j]]; if is_handler(p, a) { r.flush(mut o); cx.checked(pr, a.a, mut o)? } }
+            for j in 0..n.n { let a = p.nodes[p.kids[n.list + j]]; if is_handler(p, a) { r.flush(mut o); cx.checked(pr, a.a, "Event", mut o)? } }
             if cx.slots.get_cloned(i) is .Some(no) { r.flush(mut o); o.put("_d.el($no); ") }
             for j in 0..n.n {
                 let a = p.nodes[p.kids[n.list + j]]
@@ -499,6 +597,10 @@ fn Cx.child(mut cx: Cx, pr: Project, i: u64, n: Node, mut r: Raw, mut o: Out) fa
     let d = cx.tag(pr, n)?
     let name = cx.word(pr, n)
     r.flush(mut o)
+    for j in 0..n.n {
+        let a = p.nodes[p.kids[n.list + j]]
+        for q in pr.decls[d].params { if q.name == p.src[a.s..a.e] && is_fn(q.ty) { cx.checked(pr, a.a, fn_arg(q.ty), mut o)? } }
+    }
     let kids: str = ""
     if n.c > 0 {
         let there = false
@@ -514,12 +616,18 @@ fn Cx.child(mut cx: Cx, pr: Project, i: u64, n: Node, mut r: Raw, mut o: Out) fa
     for q in pr.decls[d].params {
         o.put(", ")
         if q.name == "children" && kids != "" { o.put(kids); continue }
+        if is_fn(q.ty) { o.put(if fn_arg(q.ty) == "" { "{ => {} }" } else { "{ _v => {} }" }); continue }
         let found = false
         for j in 0..n.n {
             let a = p.nodes[p.kids[n.list + j]]
             if p.src[a.s..a.e] != q.name { continue }
             found = true
+            // (a plain value where a value or nothing is taken)
+            let ty: str = if a.a == 0 { "bool" } else if p.nodes[a.a].k is .Words { "str" } else { cx.ty(pr, a.a) }
+            let some = is_option(q.ty) && ty != "" && !is_option(ty) && !(a.a != 0 && p.nodes[a.a].k is .Variant)
+            if some { o.put(".Some(") }
             if a.a == 0 { o.put("true") } else if p.nodes[a.a].k is .Words { o.put(blood_text(p.texts[p.nodes[a.a].a])) } else { cx.paste(pr, a.a, mut o)? }
+            if some { let k = if a.a == 0 { K.Bool } else { p.nodes[a.a].k }; o.put(if k is .Name || k is .Field || k is .Index { ".clone())" } else { ")" }) }
         }
         if found { continue }
         if q.first != 0 { let f = pr.files[pr.decls[d].file].p; let e = f.nodes[q.first]; o.put(f.src[e.at..e.end]) }
@@ -576,6 +684,12 @@ fn Cx.take(mut cx: Cx, pr: Project, k: u64, mut o: Out) fails { Wrong } {
 
 /// The Blood of a component behind its {, and what the browser gets
 pub fn Project.component_code(pr: Project, d: u64, mut o: Out) -> Shape fails { Wrong } {
+    let own = pr.decls[d]
+    for q in own.params {
+        if !is_fn(q.ty) { continue }
+        if !(q.name.starts_with("on") && is_upper(byte_at(q.name, 2))) { fail Wrong { at: own.params_at, end: own.params_at + 1, text: "${q.name} is a handler: its name begins with on and a capital, on${upper(q.name[0..1].clone())}${q.name[1..]}" } }
+        if fn_arg(q.ty).starts_with("(") || !q.ty.ends_with("()") { fail Wrong { at: own.params_at, end: own.params_at + 1, text: "${q.name} is a handler: it takes one value or none and gives nothing back, ${q.name}: u64 -> () or ${q.name}: () -> ()" } }
+    }
     let q = pr.decls[d]
     let cx = Cx.new(pr, d, false)
     cx.begin(pr)?
@@ -589,8 +703,29 @@ pub fn Project.component_code(pr: Project, d: u64, mut o: Out) -> Shape fails { 
     cx.body(pr, body, from, states, mut o)?
     let reactive = cx.texts.len() + cx.attrs.len() + cx.events.len() + cx.blocks.len() > 0
     let js: str = ""
+    // the components that the browser draws, each once, with those that they draw
+    let drawn: str = ""
+    let done: Vec<u64> = []
+    let wait = cx.uses.clone()
+    while wait.len() > 0 {
+        let u = wait.swap_remove(0) catch { _ => break }
+        if done.contains(u.0) { continue }
+        done.push(u.0)
+        let r = try pr.drawn(u.0)
+        if r is .Err(e) {
+            let f = pr.files[pr.decls[u.0].file]
+            fail Wrong { at: u.1, end: u.1 + 1, text: "The browser draws <${pr.decls[u.0].name}> here, because it follows the state, and that doesn't work: ${e.text} (${f.rel}:${line_of(f.p.src, e.at).0})" }
+        }
+        if (move r).ok() is .Some(x) {
+            drawn.push(x.0)
+            for y in x.1.uses { wait.push((y.0, u.1)) }
+            for y in x.1.called { cx.called.push(y) }
+            for y in x.1.sends { cx.sends.push(y.clone()) }
+            if x.1.server { cx.server = true }
+        }
+    }
     if reactive {
-        js = "__lyn.register(${quoted(q.full)},{texts:{${std.text.join(cx.texts, ",")}},attrs:[${std.text.join(cx.attrs, ",")}],events:[${std.text.join(cx.events, ",")}],blocks:{${std.text.join(cx.blocks, ",")}}});\n"
+        js = "{${drawn}__lyn.register(${quoted(q.full)},{texts:{${std.text.join(cx.texts, ",")}},attrs:[${std.text.join(cx.attrs, ",")}],events:[${std.text.join(cx.events, ",")}],blocks:{${std.text.join(cx.blocks, ",")}}});}\n"
     }
     for s in states { cx.sends.push((cx.vars[s].ty.clone(), cx.vars[s].from)) }
     Shape { js, drawn: "", reactive, blocks: cx.blocks.len() > 0, server: cx.server, uses: cx.uses.clone(), called: cx.called.clone(), sends: cx.sends.clone() }

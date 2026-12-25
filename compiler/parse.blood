@@ -386,6 +386,18 @@ fn Parser.unary(mut p: Parser) -> u64 fails { Wrong } {
     p.postfix(a)?
 }
 
+/// Behind this dot stands a type, maybe with its namespace: ui.parts.Row
+fn Parser.type_ahead(p: Parser) -> bool {
+    let i = p.t.end
+    while is_word(byte_at(p.src, i)) {
+        if is_upper(byte_at(p.src, i)) { return true }
+        while is_word(byte_at(p.src, i)) { i += 1 }
+        if byte_at(p.src, i) != '.' { return false }
+        i += 1
+    }
+    false
+}
+
 fn Parser.postfix(mut p: Parser, first: u64) -> u64 fails { Wrong } {
     let a = first
     let at = p.nodes[first].at
@@ -580,7 +592,7 @@ fn Parser.primary(mut p: Parser) -> u64 fails { Wrong } {
         let a = p.add(Node { k: .Name, at, end: t.end, s: at, e: t.end })
         // a path to a type and its fields: Row { a: 1 }
         let q = a
-        while p.on(".") && !p.plain && is_word(byte_at(p.src, p.t.end)) && is_upper(byte_at(p.src, p.t.end)) { p.next()?; let s = p.t; p.next()?; q = p.add(Node { k: .Field, at, end: s.end, s: s.at, e: s.end, a: q }) }
+        while p.on(".") && !p.plain && p.type_ahead() { p.next()?; let s = p.t; p.next()?; q = p.add(Node { k: .Field, at, end: s.end, s: s.at, e: s.end, a: q }) }
         let name = p.nodes[q]
         if p.on("{") && !p.plain && !p.t.line && is_upper(p.src.byte(name.s)) && !p.closure_here() { return p.fields(q, at)? }
         return q

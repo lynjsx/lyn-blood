@@ -352,6 +352,7 @@ fn Project.main_file(mut pr: Project, mut w: Wires) -> str {
         let args: str = ""
         if d.comp {
             for q in d.params {
+                if is_fn(q.ty) { args.push(if fn_arg(q.ty) == "" { ", { => {} }" } else { ", { _v => {} }" }); continue }
                 if q.name == "children" && q.ty == "lyn.Node" { args.push(", lyn.inside(c)"); continue }
                 if q.ty == "lyn.Node" { args.push(", lyn.Node {}"); continue }
                 w.want(pr, q.ty, d.file, q.at)
