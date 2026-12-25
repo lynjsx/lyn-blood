@@ -35,9 +35,9 @@ fn next_text(all: [u8], mut at: u64) -> str {
         let src = next_text(input, mut at)
         pr.add_file(path, rel, src)
     }
+    if what == 2 { Caller.give(std.bytes.of_str(pr.names_json())); return 1 }
     pr.settle()
     let b = pr.build()
-    let _ = what
     Caller.give(std.bytes.of_str(pr.answer(b)))
     1
 }
@@ -190,5 +190,19 @@ fn Project.map_of(pr: Project, m: Made) -> str {
         let end = g.0 + g.2
         while at < end { if m.text.byte(at) == '\n' { line += 1; from = at + 1; sl += 1; out.push("$line 1 $sl 1\n") }; at += 1 }
     }
+    out
+}
+
+/// For editors: what stands in the files, also when something in them is wrong
+fn Project.names_json(pr: Project) -> str {
+    let out: str = "["
+    for d in pr.decls {
+        if d.k is .Test || d.name == "" { continue }
+        let p = pr.files[d.file].p
+        let end = if d.k is .Fn { d.ret_end } else { d.name_at + d.name.len() }
+        if out.len() > 1 { out.push(",") }
+        out.push("{\"file\":${quoted(pr.files[d.file].path)},\"package\":${quoted(pr.files[d.file].ns)},\"name\":${quoted(d.name)},\"component\":${d.comp},\"type\":${!(d.k is .Fn)},\"line\":${pr.place(d.file, d.name_at).0 - 1},\"signature\":${quoted("${if d.k is .Fn { "fn" } else if d.k is .Enum { "enum" } else if d.k is .Struct { "struct" } else { "const" }} ${p.src[d.name_at..end]}")},\"doc\":${quoted(d.doc)}}")
+    }
+    out.push("]")
     out
 }

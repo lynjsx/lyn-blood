@@ -83,7 +83,7 @@ check(!OTHER.test(JSON.stringify(schema)), 'Lyn Admin speaks of Blood', JSON.str
 // Lyn Studio
 const Y = { 'X-Lyn-Studio': '1' }, window = await ask(s, '/_lyn/studio');
 same([window.status, scripts(window.text)], [200, ''], 'the page of Lyn Studio');
-for (const a of ['overview', 'routes', 'middlewares', 'db/tables', 'migrations', 'queue', 'cache', 'profiler', 'services', 'schedules', 'mail', 'diagnostics', 'graph']) {
+for (const a of ['overview', 'routes', 'middlewares', 'db/tables', 'migrations', 'queue', 'cache', 'profiler', 'services', 'schedules', 'mail', 'diagnostics']) {
   const r = await ask(s, `/_lyn/studio/api/${a}`, { headers: Y });
   check(r.status === 200 && !OTHER.test(r.text), `Lyn Studio: ${a}`, `${r.status} ${r.text.match(new RegExp(`.{0,60}(${OTHER.source}).{0,60}`))?.[0] ?? r.text.slice(0, 200)}`);
 }

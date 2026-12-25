@@ -106,7 +106,7 @@ static void put_text(LynBuf *b, const char *s, size_t n) { lynbuf_appendf(b, "%z
 
 /* One app at a time: Blood's part has no state of its own, but the answer comes back through one place */
 static pthread_mutex_t g_one = PTHREAD_MUTEX_INITIALIZER;
-static LynVal *ask_compiler(const char *root, const char *const *paths, const char *const *sources, size_t n, const char *const *helpers, size_t nh) {
+static LynVal *ask_for(int what, const char *root, const char *const *paths, const char *const *sources, size_t n, const char *const *helpers, size_t nh) {
     LynBuf in, out;
     lynbuf_init(&in);
     lynbuf_init(&out);
@@ -116,9 +116,10 @@ static LynVal *ask_compiler(const char *root, const char *const *paths, const ch
     for (size_t i = 0; i < n + nh; i++) {
         const char *path = i < n ? paths[i] : helpers[i - n], *rel = path;
         size_t len = 0;
-        char *raw = i < n && sources ? NULL : lyn_read_file_alloc(path, &len);
-        const char *src = i < n && sources ? sources[i] : raw ? raw : "";
-        if (i < n && sources) len = strlen(src);
+        const char *open = i < n && sources ? sources[i] : NULL; /* as it is in an editor */
+        char *raw = open ? NULL : lyn_read_file_alloc(path, &len);
+        const char *src = open ? open : raw ? raw : "";
+        if (open) len = strlen(src);
         if (skip && strncmp(path, root, skip) == 0 && path[skip] == '/') rel = path + skip + 1;
         else if (!skip) rel = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
         put_text(&in, path, strlen(path));
@@ -130,7 +131,7 @@ static LynVal *ask_compiler(const char *root, const char *const *paths, const ch
     static bool ready;
     if (!ready) { lynbc_bridge((uint64_t)(uintptr_t)given); ready = true; }
     g_answer = &out;
-    int ok = lynbc_compile(1, (const uint8_t *)in.data, in.len);
+    int ok = lynbc_compile((uint64_t)what, (const uint8_t *)in.data, in.len);
     g_answer = NULL;
     if (!ok) {
         const char *m = blood_last_trap_msg();
@@ -160,12 +161,16 @@ static LynVal *ask_compiler(const char *root, const char *const *paths, const ch
     lyn_obj_set(got, "files", l);
     return got;
 }
+static LynVal *ask_compiler(const char *root, const char *const *paths, const char *const *sources, size_t n, const char *const *helpers, size_t nh) {
+    return ask_for(1, root, paths, sources, n, helpers, nh);
+}
+LynVal *lyn_blood_names(const char *root, const char *const *paths, const char *const *sources, size_t n) { return ask_for(2, root, paths, sources, n, NULL, 0); }
 
 static LynVal *g_made; /* the Blood of the app that was read last: lyn_blood_build builds it */
 LynCompileResult **lyn_compile_files(const char *root, const char *const *paths, const char *const *sources, size_t n, const char *const *helpers, size_t nh) {
     LynVal *got = ask_compiler(root, paths, sources, n, helpers, nh);
     LynCompileResult **r = results(got, n);
-    if (!sources) { lyn_free(g_made); g_made = lyn_clone(lyn_obj_get(got, "made")); }
+    if (*root) { lyn_free(g_made); g_made = lyn_clone(lyn_obj_get(got, "made")); }
     lyn_free(got);
     return r;
 }
@@ -349,15 +354,13 @@ static const char *g_test_name;
 static bool g_test_ok;
 static bool run_tests(LynApp *app, const char *dir, LynVal *errors);
 
-static bool build_alone(LynApp *app, char *hash17, char *lib, size_t cap, size_t *made, LynVal *errors) {
-    const bool fast = !lyn_env_is_prod(&app->env);
-    char dir[PATH_MAX + 40], tmp[PATH_MAX + 80];
-    snprintf(dir, sizeof(dir), "%s/blood/%s", app->paths->cache, g_testing ? "test" : "app");
-    if (!lyn_mkdir_p(dir)) { add_problem(errors, app->root_dir, 1, 1, "FILE", "The cache folder can't be written"); return false; }
+/* The app as Blood's compiler reads it: Lyn's part, and what was made of the files read last (g_made). all: everything that
+ * the library depends on; map: which line of a file is which one of the source */
+static bool write_folder(const char *dir, bool fast, LynBuf *all, LynBuf *map) {
     LynVal *names = lyn_obj();
-    LynBuf all;
-    lynbuf_init(&all);
-    lynbuf_appendf(&all, "%s %s %s\n", LYN_C_VERSION, LYN_BLOOD_VERSION, fast ? "dev" : "release");
+    lynbuf_init(all);
+    lynbuf_init(map);
+    lynbuf_appendf(all, "%s %s %s\n", LYN_C_VERSION, LYN_BLOOD_VERSION, fast ? "dev" : "release");
     bool ok = g_testing ? put_file(dir, "package.blood", TEST_PACKAGE, sizeof(TEST_PACKAGE) - 1) : put_file(dir, "package.blood", PACKAGE, sizeof(PACKAGE) - 1);
     lyn_obj_set_bool(names, "package.blood", true);
     for (size_t i = 0; lyn_runtime_files[i].name; i++) {
@@ -367,24 +370,57 @@ static bool build_alone(LynApp *app, char *hash17, char *lib, size_t cap, size_t
         else if (strncmp(f->name, "sdk/lyn/", 8) == 0) snprintf(name, sizeof(name), "lyn__%s", f->name + 8);
         else if (g_testing && strncmp(f->name, "testing/", 8) == 0) snprintf(name, sizeof(name), "%s%s", strstr(f->name, ".blood") ? "lyn__" : "", f->name + 8);
         else continue;
-        lynbuf_append(&all, (const char *)f->data, f->len);
+        lynbuf_append(all, (const char *)f->data, f->len);
         lyn_obj_set_bool(names, name, true);
         ok = put_file(dir, name, (const char *)f->data, f->len) && ok;
     }
-    LynBuf map;
-    lynbuf_init(&map);
     for (size_t i = 0; i < lyn_arr_len(g_made); i++) {
         const LynVal *m = lyn_arr_get(g_made, i), *t = lyn_obj_get(m, "text");
         const char *name = lyn_obj_get_str(m, "name", ""), *src = lyn_obj_get_str(m, "src", "");
         if (g_testing ? strcmp(name, "main.blood") == 0 : lyn_obj_get_bool(m, "test", false)) continue;
-        lynbuf_appendf(&all, "\n%s\n", name);
-        lynbuf_append(&all, t->u.s.ptr, t->u.s.len);
+        lynbuf_appendf(all, "\n%s\n", name);
+        lynbuf_append(all, t->u.s.ptr, t->u.s.len);
         lyn_obj_set_bool(names, name, true);
         ok = put_file(dir, name, t->u.s.ptr, t->u.s.len) && ok;
-        if (*src) lynbuf_appendf(&map, "F %s\t%s\n%s", name, src, lyn_obj_get_str(m, "map", ""));
+        if (*src) lynbuf_appendf(map, "F %s\t%s\n%s", name, src, lyn_obj_get_str(m, "map", ""));
     }
     sweep(dir, names);
     lyn_free(names);
+    return ok;
+}
+
+/* For editors: what Blood says about the files that lyn_compile_files read last, written into the folder `at` */
+LynVal *lyn_blood_check(const char *root, const char *at, const char *blood, int (*run)(const char *dir, char *const argv[], LynBuf *out)) {
+    char dir[PATH_MAX + 40], base[PATH_MAX + 40], path[PATH_MAX + 80];
+    LynVal *errors = lyn_arr();
+    LynBuf all, map, out;
+    snprintf(dir, sizeof(dir), "%s/app", at);
+    snprintf(base, sizeof(base), "%s/lib", at);
+    snprintf(path, sizeof(path), "%s.map", base);
+    if (!lyn_mkdir_p(dir) || !write_folder(dir, true, &all, &map)) return errors;
+    lyn_write_file_atomic(path, map.data ? map.data : "", map.len, 0600);
+    lynbuf_free(&all);
+    lynbuf_free(&map);
+    read_map(base, root);
+    lynbuf_init(&out);
+    char *argv[] = {(char *)blood, "--json", "check", NULL};
+    if (run(dir, argv, &out) == 1) {
+        const char *json = out.data ? strstr(out.data, "{\"") : NULL;
+        LynVal *v = json ? lyn_json_parse(lyn_pstr(lyn_strndup(json, strcspn(json, "\n"))), NULL, 0) : NULL;
+        blood_errors(lyn_obj_get(v, "diagnostics"), root, errors);
+        lyn_free(v);
+    }
+    lynbuf_free(&out);
+    return errors;
+}
+
+static bool build_alone(LynApp *app, char *hash17, char *lib, size_t cap, size_t *made, LynVal *errors) {
+    const bool fast = !lyn_env_is_prod(&app->env);
+    char dir[PATH_MAX + 40], tmp[PATH_MAX + 80];
+    snprintf(dir, sizeof(dir), "%s/blood/%s", app->paths->cache, g_testing ? "test" : "app");
+    if (!lyn_mkdir_p(dir)) { add_problem(errors, app->root_dir, 1, 1, "FILE", "The cache folder can't be written"); return false; }
+    LynBuf all, map;
+    bool ok = write_folder(dir, fast, &all, &map);
     char hex[65];
     lyn_sha256_hex((const uint8_t *)all.data, all.len, hex);
     lynbuf_free(&all);

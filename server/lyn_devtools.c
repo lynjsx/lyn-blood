@@ -52,7 +52,6 @@ LynVal *lyn_port_studio_features(void) {
     static const char *const F[] = {
         "overview.summary", "overview.env", "overview.cache",
         "routes.pages", "routes.endpoints", "routes.rpc", "routes.services", "routes.playground",
-        "graph",
         "auth.impersonation", "auth.matrix", "auth.global", "auth.builtin",
         "db.tables", "db.sql", "db.migrations", "db.queue",
         "profiler",

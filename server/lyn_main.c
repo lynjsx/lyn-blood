@@ -21,6 +21,8 @@
 #include <string.h>
 #include <unistd.h>
 
+int lynb_lsp(void); /* lyn_lsp.c */
+
 /* What follows a command: opts are the options that it takes, with = when a value comes with one; most: how many other words */
 typedef struct { const char *name, *args, *opts; int most; const char *what; } Command;
 static const Command COMMANDS[] = {
@@ -46,6 +48,7 @@ static const Command COMMANDS[] = {
     {"queue:failed", "[dir]", "", 1, "the jobs that failed for good"},
     {"service:keygen", "[name]", "", 1, "keys for calls between services"},
     {"split:plan", "[dir] [--port N] [--replicas N]", "--port= --replicas=", 1, "the functions with @service, and how to start a process for each"},
+    {"lsp", "", "", 0, "the language server, which an editor starts"},
     {"version", "", "", 0, "its version"},
     {"help", "", "", 0, "this list"},
     {NULL, NULL, NULL, 0, NULL}};
@@ -368,6 +371,7 @@ int lynb_main(int argc, char **argv) {
     if (strcmp(cmd, "list") == 0) return list(a);
     if (strcmp(cmd, "ui:add") == 0) return ui_add(a);
     if (strncmp(cmd, "migrate", 7) == 0) return migrate(a);
+    if (strcmp(cmd, "lsp") == 0) return lynb_lsp();
     if (strncmp(cmd, "make:", 5) == 0) return make(a);
     if (strcmp(cmd, "compile") == 0) {
         if (!a->words) return usage(a);

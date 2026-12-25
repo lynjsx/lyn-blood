@@ -27,6 +27,11 @@ void              lyn_compile_free(LynCompileResult *res);
 LynCompileResult **lyn_compile_files(const char *root, const char *const *paths, const char *const *sources, size_t n,
                                      const char *const *helpers, size_t nh);
 
+/* For editors: every name of the files, [{file, package, name, component, type, line, signature, doc}], and what Blood says about
+ * the files that were compiled last (run: 0 all right, 1 it said something, less than 0: it couldn't) */
+LynVal *lyn_blood_names(const char *root, const char *const *paths, const char *const *sources, size_t n);
+LynVal *lyn_blood_check(const char *root, const char *at, const char *blood, int (*run)(const char *dir, char *const argv[], LynBuf *out));
+
 /* The component graph of Lyn Studio, from the compiler's own reading of the files: { files: [[component, ...] for each
  * path], contexts: {id: {id, key, kind, default, readers, writers}}, problems: [{file, line, message}] }. A component is
  * { id, name, file, line, kind: "component", route: null, layouts: [], props, renders, contexts, annotations }.
