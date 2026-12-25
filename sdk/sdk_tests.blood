@@ -1,0 +1,32 @@
+namespace lyn
+struct Pt { x: u64, name: str }
+impl Wire for Pt {
+    fn to_wire(x: Pt, mut out: str) { out.push("{\"x\":"); x.x.to_wire(mut out); out.push(",\"name\":"); x.name.to_wire(mut out); out.push("}") }
+    fn from_wire(c: std.json.Cursor) -> Pt fails { Unfit } { Pt { x: field(c, "x")?, name: field(c, "name")? } }
+}
+test "json goes there and back" {
+    let ps: Vec<Pt> = [Pt { x: 1, name: "a\"\n<" }, Pt { x: std.u64.MAX, name: "é" }]
+    let s = json(ps)
+    assert s == r##"[{"x":1,"name":"a\"\n<"},{"x":"18446744073709551615","name":"é"}]"##
+    let back: Vec<Pt> = Wire.from_wire(std.json.Cursor.new(std.bytes.of_str(s)))?
+    assert json(back) == s
+    let o: Option<u64> = Wire.from_wire(std.json.Cursor.new(std.bytes.of_str("null")))?
+    assert o.is_none()
+    let f: Vec<f64> = [1.0, 0.5, -2.0]
+    assert json(f) == "[1,0.5,-2]"
+}
+test "what doesn't fit is refused" {
+    let r: Result<Vec<u64>, Unfit> = try Wire.from_wire(std.json.Cursor.new(std.bytes.of_str("[1,-2]")))
+    assert r.is_err()
+}
+test "attributes and addresses" {
+    provide { Web.Test } {
+        let d = Draw.new()
+        assert d.begin("a.B")
+        d.raw("<a"); d.root(false); d.attr("href", "java\nscript:x"); d.attr("disabled", true); d.attr("aria-x", false); d.attr("title", "\"<"); d.raw(">")
+        d.text("a<b"); d.text(5u64); d.state("n", 2u64); d.raw("</a>")
+        d.finish()
+        assert d.html() == "<a data-pe-id=\"c1\" data-pe-comp=\"a.B\" href=\"about:blank\" disabled aria-x=\"false\" title=\"&quot;&lt;\">a&lt;b5</a><script type=\"application/json\" data-pe-state=\"c1\">{\"state\":{\"n\":2},\"props\":{}}</script>"
+        assert safe_url("/a", "href") == "/a" && safe_url("data:image/png;x", "src") == "data:image/png;x" && safe_url("data:image/png;x", "href") == "about:blank"
+    }
+}

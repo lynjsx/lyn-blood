@@ -1,0 +1,28 @@
+/// The way to the server, which is a C program, and the services through which an app reaches it.
+/// Tests put other layers in their place.
+namespace lyn
+
+extern service Host {
+    fn set(table: u64) = "lyn_set_host"
+    fn out(what: u32, text: [u8]) = "lyn_out"
+    fn ask(what: u32, text: [u8]) -> u64 = "lyn_ask"
+    fn answer(mut into: [u8]) = "lyn_answer"
+}
+
+/// What components need of the page around them
+pub service Web {
+    fn may_draw(name: str) -> bool
+    fn island(name: str) -> u64
+    fn page(what: u32, text: str) -> str
+}
+pub layer Web.Live: Web needs { Host } {
+    fn may_draw(name: str) -> bool { Host.ask(1, std.bytes.of_str(name)) == 1 }
+    fn island(name: str) -> u64 { Host.ask(2, std.bytes.of_str(name)) }
+    fn page(what: u32, text: str) -> str { let n = Host.ask(what, std.bytes.of_str(text)); let b: Vec<u8> = Vec.filled(n, 0); if n > 0 { Host.answer(mut b) }; std.text.from_utf8(b) ?? "" }
+}
+/// For tests: everybody may see everything
+pub layer Web.Test: Web {
+    fn may_draw(_name: str) -> bool { true }
+    fn island(_name: str) -> u64 { 1 }
+    fn page(_what: u32, _text: str) -> str { "" }
+}

@@ -390,7 +390,7 @@ fn Parser.postfix(mut p: Parser, first: u64) -> u64 fails { Wrong } {
     let a = first
     let at = p.nodes[first].at
     while true {
-        if p.on(".") {
+        if p.on(".") && !(p.t.line && is_upper(byte_at(p.src, p.t.end))) {
             p.next()?
             if !(p.t.k is .Name || p.t.k is .Int) { fail p.wrong("A name is expected behind the dot") }
             let s = p.t

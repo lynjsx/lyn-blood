@@ -1,0 +1,428 @@
+/// What the names in a component mean, which types values have, and what changes in the browser
+namespace lynbc
+
+@derive(Copy, Eq)
+pub enum V {
+    Param,   // of the component
+    State,   // state(..)
+    Let,     // let of the component's body, or of a part of its markup
+    Bound,   // the name in a for, a match, an is
+    Arg,     // of a handler or a closure
+    Own,     // let in a handler or a closure
+}
+
+pub struct Var {
+    name: str
+    what: V
+    from: u64      // it counts from here to there in the source
+    until: u64
+    ty: str
+    init: u64
+    live: bool     // it changes in the browser
+    js: str        // how the browser's code reads it
+}
+
+pub struct Cx {
+    file: u64
+    ns: str
+    decl: u64
+    browser: bool      // the form in which the browser draws all of it
+    vars: Vec<Var>
+    depth: u64         // inside of how many handlers and closures
+    // the browser's code
+    capture: bool      // server values are taken along
+    handler: bool
+    calls: bool        // it asks the server
+    caps: Vec<Cap>
+    cap: u64
+    hoist: Vec<(u64, str)>
+    slots: Map<u64, u64>
+    texts: Vec<str>
+    attrs: Vec<str>
+    events: Vec<str>
+    blocks: Vec<str>
+    els: u64
+    count: u64
+    uses: Vec<str>
+    inner: u64         // in how many parts that the browser draws itself
+    awaits: bool
+    server: bool
+    sends: Vec<(str, u64)>  // types that travel, and where that was asked for
+    called: Vec<u64>
+}
+
+@derive(Copy, Eq)
+pub enum C { Root, If, Unless, Loop, Arm, Value }
+/// What the page takes along of the server's values: written into it where its conditions hold, and nowhere else
+pub struct Cap { k: C, node: u64, name: str, items: Vec<u64>, parent: u64, text: str, shown: bool, at: u64 }
+
+pub fn Cx.new(pr: Project, decl: u64, browser: bool) -> Cx {
+    let d = pr.decls[decl]
+    Cx { file: d.file, ns: pr.files[d.file].ns.clone(), decl, browser, vars: [], depth: 0, capture: !browser, handler: false, calls: false, caps: [], cap: 0, hoist: [], slots: Map.new(), texts: [], attrs: [], events: [], blocks: [], els: 0, count: 0, uses: [], inner: 0, awaits: false, server: false, sends: [], called: [] }
+}
+pub fn Cx.n(cx: Cx, pr: Project, i: u64) -> Node { pr.files[cx.file].p.nodes[i] }
+pub fn Cx.kid(cx: Cx, pr: Project, n: Node, i: u64) -> Node { let k = pr.files[cx.file].p.kids[n.list + i]; pr.files[cx.file].p.nodes[k] }
+pub fn Cx.kid_at(cx: Cx, pr: Project, n: Node, i: u64) -> u64 { pr.files[cx.file].p.kids[n.list + i] }
+pub fn Cx.word(cx: Cx, pr: Project, n: Node) -> str { pr.files[cx.file].p.src[n.s..n.e].clone() }
+pub fn Cx.source(cx: Cx, pr: Project, i: u64) -> str { let n = cx.n(pr, i); pr.files[cx.file].p.src[n.at..n.end].clone() }
+pub fn Cx.ident(cx: Cx, pr: Project, i: u64) -> str { let n = cx.n(pr, i); if n.k is .Name { cx.word(pr, n) } else { "" } }
+pub fn wrong_at(n: Node, text: str) -> Wrong { Wrong { at: n.at, end: n.end, text: text.clone() } }
+
+/// The nodes right below a node, in the order of the source
+pub fn below(p: Parser, i: u64) -> Vec<u64> {
+    let n = p.nodes[i]
+    let l: Vec<u64> = []
+    if n.k is .None || n.k is .Words || n.k is .Int || n.k is .Name || n.k is .Param { return l }
+    if n.k is .Elem {
+        for j in 0..n.n { let a = p.nodes[p.kids[n.list + j]]; if a.a != 0 { l.push(a.a) } }
+        for j in 0..n.c { l.push(p.kids[n.b + j]) }
+        return l
+    }
+    if n.k is .For { l.push(n.a); l.push(n.b); l.push(n.c); if n.x != 0 { l.push(n.x) }; return l }
+    if n.k is .Let { if n.b != 0 { l.push(n.b) }; if n.a != 0 { l.push(n.a) }; if n.c != 0 { l.push(n.c) }; return l }
+    if n.k is .Closure || n.k is .Arrow { for j in 0..n.n { l.push(p.kids[n.list + j]) }; l.push(n.a); return l }
+    if n.k is .Struct { if n.b != 0 { l.push(n.b) }; for j in 0..n.n { l.push(p.kids[n.list + j]) }; return l }
+    if n.a != 0 { l.push(n.a) }
+    if n.k is .Call { for j in 0..n.n { l.push(p.kids[n.list + j]) }; if n.b != 0 { l.push(n.b) }; return l }
+    if n.b != 0 { l.push(n.b) }
+    if n.c != 0 { l.push(n.c) }
+    for j in 0..n.n { l.push(p.kids[n.list + j]) }
+    l
+}
+
+pub fn Cx.find(cx: Cx, name: str, at: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let from: u64 = 0
+    for i in 0..cx.vars.len() {
+        if cx.vars[i].from <= at && at < cx.vars[i].until && cx.vars[i].name == name && (best is .None || cx.vars[i].from >= from) { best = .Some(i); from = cx.vars[i].from }
+    }
+    best
+}
+pub fn Cx.var_of(cx: Cx, pr: Project, i: u64) -> Option<u64> {
+    let n = cx.n(pr, i)
+    if n.k is .Name { cx.find(pr.files[cx.file].p.src[n.s..n.e], n.at) } else { .None }
+}
+
+/// Does the value of this change in the browser, or is it known only there?
+pub fn Cx.live(cx: Cx, pr: Project, i: u64) -> bool { let n = cx.n(pr, i); cx.live_in(pr, i, n.at, n.end) }
+fn Cx.live_in(cx: Cx, pr: Project, i: u64, at: u64, end: u64) -> bool {
+    if cx.var_of(pr, i) is .Some(v) {
+        if cx.vars[v].from > at && cx.vars[v].until <= end { return false }
+        return cx.vars[v].live || cx.vars[v].what is .Arg || cx.vars[v].what is .Own
+    }
+    for k in below(pr.files[cx.file].p, i) { if cx.live_in(pr, k, at, end) { return true } }
+    false
+}
+/// Is there a node of this kind in it?
+pub fn has_kind(p: Parser, i: u64, k: K) -> bool {
+    if p.nodes[i].k == k { return true }
+    for x in below(p, i) { if has_kind(p, x, k) { return true } }
+    false
+}
+/// Nothing in it has a name: 2, "a", .All
+pub fn Cx.fixed(cx: Cx, pr: Project, i: u64) -> bool { let p = pr.files[cx.file].p; !has_kind(p, i, K.Name) && !has_kind(p, i, K.Elem) }
+
+// ---------------- the walk that finds the names ----------------
+
+pub fn Cx.begin(mut cx: Cx, pr: Project) fails { Wrong } {
+    let d = pr.decls[cx.decl]
+    let body = cx.n(pr, d.body)
+    for q in d.params {
+        let js: str = "$$p.${q.name}"
+        cx.vars.push(Var { name: q.name.clone(), what: .Param, from: body.at, until: body.end, ty: q.ty.clone(), init: q.first, live: cx.browser, js })
+    }
+    cx.walk(pr, d.body, body.end)?
+}
+
+fn Cx.bind(mut cx: Cx, name: str, what: V, from: u64, until: u64, ty: str, init: u64, live: bool) {
+    let js: str = if what is .State { "$$s.$name" } else { js_name(name) }
+    cx.vars.push(Var { name: name.clone(), what, from, until, ty: ty.clone(), init, live, js })
+}
+pub fn js_name(name: str) -> str {
+    if has(["var", "function", "new", "delete", "this", "class", "const", "default", "export", "import", "in", "of", "typeof", "void", "with", "yield", "await", "async", "static", "super", "switch", "case", "throw", "try", "null", "undefined", "arguments", "eval", "package", "private", "public", "protected", "interface", "implements", "window", "document", "do", "finally", "instanceof", "debugger", "let", "enum", "extends", "String", "Number", "Error", "Array", "Object"], name) { "$name$$" } else { name.clone() }
+}
+
+fn Cx.walk(mut cx: Cx, pr: Project, i: u64, end: u64) fails { Wrong } {
+    let p = pr.files[cx.file].p
+    let n = p.nodes[i]
+    match n.k {
+        .Block => { for j in 0..n.n { cx.walk(pr, p.kids[n.list + j], n.end)? } }
+        .Let => {
+            if n.b != 0 { cx.walk(pr, n.b, end)? }
+            if n.c != 0 { cx.walk(pr, n.c, end)? }
+            let given: str = if n.x != 0 { pr.type_name(cx.ns, p.src[n.x..n.y]) } else { "" }
+            if n.a != 0 {
+                cx.names(pr, n.a, given, n.end, end, n.b, n.b != 0 && cx.live(pr, n.b))?
+                return
+            }
+            let name = p.src[n.s..n.e].clone()
+            if cx.depth > 0 {
+                cx.bind(name, V.Own, n.end, end, if given != "" { given } else { cx.settled(pr, n.b) }, n.b, true)
+                return
+            }
+            if n.b != 0 {
+                let c = p.nodes[n.b]
+                if c.k is .Call {
+                    let f = cx.ident(pr, c.a)
+                    if f == "state" && cx.find("state", c.at) is .None {
+                        if n.x == 0 && p.nodes[c.a].x != 0 { let g = p.nodes[c.a]; given = pr.type_name(cx.ns, p.src[(g.x + 1)..(g.y - 1)]) }
+                        if c.n != 1 { fail wrong_at(c, "state(...) takes one value: the first one") }
+                        let first = p.kids[c.list]
+                        if given == "" { given = cx.state_type(pr, name, first, n.end, end) }
+                        if given == "" { fail Wrong { at: n.s, end: n.e, text: "Lyn can't tell the type of $name from its first value. Write it: let $name: Type = state(...)" } }
+                        cx.bind(name, V.State, n.end, end, given, first, true)
+                        return
+                    }
+                }
+                if cx.find(name, n.at) is .Some(old) { if cx.vars[old].what is .State || cx.vars[old].live { fail Wrong { at: n.s, end: n.e, text: "There is already a $name above that changes in the browser. Take another name for this one" } } }
+            }
+            let live = n.b != 0 && cx.live(pr, n.b)
+            cx.bind(name, V.Let, n.end, end, if given != "" { given } else if n.b != 0 { cx.settled(pr, n.b) } else { "" }, n.b, live)
+        }
+        .For => {
+            cx.walk(pr, n.a, end)?
+            let body = p.nodes[n.c]
+            let live = cx.live(pr, n.a)
+            let list = cx.ty(pr, n.a)
+            cx.names(pr, n.b, if list == "Range" { cx.range_type(pr, n.a) } else if list.starts_with("Map<") { list } else { elem_of(list) }, body.at, body.end, n.a, live)?
+            cx.walk(pr, n.c, body.end)?
+            if n.x != 0 { cx.walk(pr, n.x, end)? }
+        }
+        .If => {
+            let then = p.nodes[n.b]
+            cx.walk(pr, n.a, then.end)?
+            cx.walk(pr, n.b, then.end)?
+            if n.c != 0 { cx.walk(pr, n.c, end)? }
+        }
+        .While => { let then = p.nodes[n.c]; cx.walk(pr, n.a, then.end)?; cx.walk(pr, n.c, then.end)? }
+        .Is => {
+            cx.walk(pr, n.a, end)?
+            cx.names(pr, n.b, cx.ty(pr, n.a), n.end, if end > n.end { end } else { n.end }, n.a, cx.live(pr, n.a))?
+        }
+        .Match => {
+            cx.walk(pr, n.a, end)?
+            let live = cx.live(pr, n.a)
+            let ty = cx.ty(pr, n.a)
+            for j in 0..n.n {
+                let arm = p.nodes[p.kids[n.list + j]]
+                cx.names(pr, arm.a, ty, p.nodes[arm.a].end, arm.end, n.a, live)?
+                if arm.b != 0 { cx.walk(pr, arm.b, arm.end)? }
+                cx.walk(pr, arm.c, arm.end)?
+            }
+        }
+        .Closure | .Arrow => {
+            let taken = cx.closure_types(pr, i, end)
+            for j in 0..n.n {
+                let q = p.nodes[p.kids[n.list + j]]
+                let ty: str = if q.x != 0 { pr.type_name(cx.ns, p.src[q.x..q.y]) } else if n.k is .Arrow { "Event" } else if j < taken.len() { taken[j].clone() } else { "" }
+                { let name = p.src[q.s..q.e].clone(); cx.bind(name, V.Arg, q.end, n.end, ty, 0, true) }
+            }
+            cx.depth += 1
+            cx.walk(pr, n.a, n.end)?
+            cx.depth -= 1
+        }
+        .Call => {
+            // the closure of xs.map { x => .. } gets its types from what stands before it
+            for k in below(p, i) { cx.walk(pr, k, if p.nodes[k].k is .Closure { i } else { end })? }
+        }
+        _ => { for k in below(p, i) { cx.walk(pr, k, end)? } }
+    }
+}
+
+/// What the closure of a call gets: `call` is the node it belongs to
+fn Cx.closure_types(cx: Cx, pr: Project, i: u64, call: u64) -> Vec<str> {
+    let p = pr.files[cx.file].p
+    if !(p.nodes[i].k is .Closure) || call >= p.nodes.len() { return [] }
+    let c = p.nodes[call]
+    if !(c.k is .Call) || c.b != i { return [] }
+    let f = p.nodes[c.a]
+    if !(f.k is .Field) { return [] }
+    let of = cx.ty(pr, f.a)
+    let m = p.src[f.s..f.e]
+    if of.starts_with("Map<") { return type_args(of) }
+    let one: str = elem_of(of)
+    if m == "fold" { let first: str = if c.n > 0 { cx.settled(pr, p.kids[c.list]) } else { "" }; return [first, one] }
+    [one.clone(), one]
+}
+
+fn Cx.range_type(cx: Cx, pr: Project, i: u64) -> str {
+    let n = cx.n(pr, i)
+    let a: str = if n.a != 0 { cx.ty(pr, n.a) } else { "int" }
+    let b: str = if n.b != 0 { cx.ty(pr, n.b) } else { "int" }
+    if a != "int" && a != "" { a } else if b != "int" && b != "" { b } else { "i64" }
+}
+
+/// The names in a pattern
+fn Cx.names(mut cx: Cx, pr: Project, i: u64, ty: str, from: u64, until: u64, init: u64, live: bool) fails { Wrong } {
+    let p = pr.files[cx.file].p
+    let n = p.nodes[i]
+    let what = if cx.depth > 0 { V.Own } else { V.Bound }
+    match n.k {
+        .PName => { let name = p.src[n.s..n.e].clone(); cx.bind(name, what, from, until, ty, init, live || cx.depth > 0) }
+        .PTuple => {
+            let l = if ty.starts_with("Map<") { type_args(ty) } else { tuple_args(ty) }
+            for j in 0..n.n { cx.names(pr, p.kids[n.list + j], if j < l.len() { l[j].clone() } else { "" }, from, until, init, live)? }
+        }
+        .PVariant => {
+            let name = p.src[n.s..n.e].clone()
+            for j in 0..n.n {
+                let k = p.nodes[p.kids[n.list + j]]
+                let of: str = if k.k is .Label { p.src[k.s..k.e].clone() } else { "$j" }
+                cx.names(pr, if k.k is .Label { k.a } else { p.kids[n.list + j] }, pr.kind_type(ty, name, of), from, until, init, live)?
+            }
+        }
+        .POr => { for j in 0..n.n { cx.names(pr, p.kids[n.list + j], ty, from, until, init, live)? } }
+        _ => {}
+    }
+}
+pub fn tuple_args(ty: str) -> Vec<str> { if ty.starts_with("(") { type_args("<${ty[1..(ty.len() - 1)]}>") } else { [] } }
+pub fn Project.kind_type(pr: Project, ty: str, kind: str, of: str) -> str {
+    if is_option(ty) { return if kind == "Some" { elem_of(ty) } else { "" } }
+    if pr.find(ty) is .Some(d) {
+        for f in pr.decls[d].fields { if f.name == of { return f.ty.clone() } }
+        for k in pr.decls[d].kinds { if k.name == kind { for f in k.fields { if f.name == of { return f.ty.clone() } } } }
+    }
+    ""
+}
+
+/// Of a number whose type nothing says: state(2) is a u64, state(-1) an i64
+fn Cx.state_type(cx: Cx, pr: Project, name: str, first: u64, from: u64, until: u64) -> str {
+    let t = cx.ty(pr, first)
+    if t != "int" { return if t.contains("int") { "Vec<${cx.number(pr, first)}>" } else { t } }
+    // what it is used as: the parameter it is given to, what it is compared or added with
+    let p = pr.files[cx.file].p
+    for i in 1..p.nodes.len() {
+        let n = p.nodes[i]
+        if n.at < from || n.end > until { continue }
+        if n.k is .Call {
+            let f = cx.ident(pr, n.a)
+            if f == "" { continue }
+            if pr.lookup(cx.ns, f) is .Some(d) {
+                for j in 0..n.n {
+                    let a = p.nodes[p.kids[n.list + j]]
+                    if a.k is .Name && p.src[a.s..a.e] == name && j < pr.decls[d].params.len() { let t = pr.decls[d].params[j].ty.clone(); if is_int(t) || is_float(t) { return t } }
+                }
+            }
+        }
+        if n.k is .Assign {
+            let a = p.nodes[n.a]
+            let b = p.nodes[n.b]
+            if a.k is .Name && p.src[a.s..a.e] == name && b.k is .Call { let t = cx.ty(pr, n.b); if is_int(t) || is_float(t) { return t } }
+        }
+    }
+    cx.number(pr, first)
+}
+fn Cx.number(cx: Cx, pr: Project, i: u64) -> str { if cx.n(pr, i).k is .Unary { "i64" } else { "u64" } }
+/// The type a value has when nothing else says it: Blood takes i64 for a whole number
+pub fn Cx.settled(cx: Cx, pr: Project, i: u64) -> str { if i == 0 { return "" }; cx.ty(pr, i).replace("int", "i64") }
+
+// ---------------- types ----------------
+
+pub fn Cx.ty(cx: Cx, pr: Project, i: u64) -> str {
+    let p = pr.files[cx.file].p
+    let n = p.nodes[i]
+    match n.k {
+        .Int => "int"
+        .Float => "f64"
+        .Text => if n.flag { "" } else { "str" }
+        .Char => "u8"
+        .Bool | .Is => "bool"
+        .Unit => "()"
+        .Name => {
+            let name = p.src[n.s..n.e]
+            if cx.find(name, n.at) is .Some(v) { return cx.vars[v].ty.clone() }
+            if pr.lookup(cx.ns, name) is .Some(d) { if pr.decls[d].k is .Const { return pr.type_name(cx.ns, pr.decls[d].ret) } }
+            ""
+        }
+        .Field => {
+            let name = p.src[n.s..n.e].clone()
+            // Kind.All
+            let head = cx.path(pr, i)
+            if head != "" && cx.var_of(pr, n.a) is .None {
+                let t = pr.type_name(cx.ns, cx.path(pr, n.a))
+                if pr.find(t) is .Some(d) { if pr.decls[d].k is .Enum { return t } }
+                if pr.lookup(cx.ns, head) is .Some(d) { if pr.decls[d].k is .Const { return pr.decls[d].ret.clone() } }
+            }
+            let of = cx.ty(pr, n.a)
+            if of == "Event" { return event_type(name) }
+            if of.starts_with("(") { let l = tuple_args(of); let k = std.num.parse_u64(name) ?? 99; return if k < l.len() { l[k].clone() } else { "" } }
+            pr.kind_type(of, "", name)
+        }
+        .Call => cx.call_type(pr, n)
+        .Index => elem_of(cx.ty(pr, n.a))
+        .Slice => cx.ty(pr, n.a)
+        .Unary => if p.src.byte(n.s) == '!' { "bool" } else { cx.ty(pr, n.a) }
+        .Binary => {
+            let op = p.src[n.s..n.e]
+            if has(["==", "!=", "<", ">", "<=", ">=", "&&", "||"], op) { return "bool" }
+            let a = cx.ty(pr, n.a)
+            if a == "int" || a == "" { let b = cx.ty(pr, n.b); if b != "" { return b } }
+            a
+        }
+        .Range => "Range"
+        .Question | .Mark | .Catch | .Label => cx.ty(pr, n.a)
+        .OrElse => { let t = cx.ty(pr, n.a); if is_option(t) { elem_of(t) } else if t != "" { t } else { cx.ty(pr, n.b) } }
+        .If => { let t = cx.ty(pr, n.b); if (t == "int" || t == "") && n.c != 0 { let u = cx.ty(pr, n.c); if u != "" { return u } }; t }
+        .Block => { if n.n == 0 { return "()" }; let last = p.kids[n.list + n.n - 1]; if p.nodes[last].k is .Return || p.nodes[last].k is .Fail { return "" }; cx.ty(pr, last) }
+        .Match => { let t: str = ""; for j in 0..n.n { t = cx.ty(pr, p.nodes[p.kids[n.list + j]].c); if t != "" && t != "int" { return t } }; t }
+        .Struct => { if n.a == 0 { return "" }; pr.type_name(cx.ns, cx.path(pr, n.a)) }
+        .List => { let t: str = "" ; for j in 0..n.n { t = cx.ty(pr, p.kids[n.list + j]); if t != "" && t != "int" { break } }; if t == "" { "" } else { "Vec<$t>" } }
+        .Tuple => { let t: str = "("; for j in 0..n.n { if j > 0 { t.push(",") }; t.push(cx.ty(pr, p.kids[n.list + j])) }; t.push(")"); t }
+        .Elem => "lyn.Node"
+        .Assign | .Let | .For | .While => "()"
+        _ => ""
+    }
+}
+
+/// a.b.C as it stands there, "" when it is something else
+pub fn Cx.path(cx: Cx, pr: Project, i: u64) -> str {
+    let p = pr.files[cx.file].p
+    let n = p.nodes[i]
+    if n.k is .Name { return p.src[n.s..n.e].clone() }
+    if n.k is .Field { let a = cx.path(pr, n.a); return if a == "" { "" } else { "$a.${p.src[n.s..n.e]}" } }
+    ""
+}
+
+fn event_type(name: str) -> str {
+    if has(["target", "currentTarget"], name) { "Event" } else if has(["checked", "ctrlKey", "shiftKey", "altKey", "metaKey"], name) { "bool" } else if has(["value", "key", "code", "name", "id", "type"], name) { "str" } else if has(["clientX", "clientY", "offsetX", "offsetY", "deltaY", "button", "scrollTop", "scrollLeft"], name) { "f64" } else { "" }
+}
+
+/// The function of the app that a call means: by its name, or as a method of a type of the app
+pub fn Cx.callee(cx: Cx, pr: Project, n: Node) -> Option<u64> {
+    let p = pr.files[cx.file].p
+    let head = cx.path(pr, n.a)
+    let f = p.nodes[n.a]
+    if head != "" {
+        let first: str = head.split(".")[0].clone()
+        if cx.find(first, f.at) is .None { if pr.lookup(cx.ns, head) is .Some(d) { if pr.decls[d].k is .Fn { return .Some(d) } } }
+    }
+    if f.k is .Field && !(p.nodes[f.a].k is .Name && cx.var_of(pr, f.a) is .None) {
+        let of = cx.ty(pr, f.a)
+        if pr.find("$of.${p.src[f.s..f.e]}") is .Some(d) { if pr.decls[d].k is .Fn { return .Some(d) } }
+    }
+    .None
+}
+
+fn Cx.call_type(cx: Cx, pr: Project, n: Node) -> str {
+    let p = pr.files[cx.file].p
+    if cx.callee(pr, n) is .Some(d) { return pr.decls[d].ret.clone() }
+    let f = p.nodes[n.a]
+    if !(f.k is .Field) { return "" }
+    let m = p.src[f.s..f.e].clone()
+    let of = cx.ty(pr, f.a)
+    if has(["len", "count", "byte_len"], m) { return "u64" }
+    if has(["is_empty", "contains", "starts_with", "ends_with", "is_some", "is_none", "any", "all"], m) { return "bool" }
+    if m.starts_with("to_") { let t = m[3..].clone(); if is_int(t) || t == "f64" { return t } }
+    if has(["to_str", "trim", "to_upper", "to_lower", "to_ascii_upper", "to_ascii_lower", "replace", "repeat"], m) { return "str" }
+    if m == "clone" || m == "abs" || m == "min" || m == "max" { return of }
+    if m == "split" || m == "lines" { return "Vec<str>" }
+    if is_vec(of) {
+        if has(["filter", "sorted", "reversed"], m) { return if of.starts_with("[") { "Vec<${elem_of(of)}>" } else { of } }
+        if has(["first", "last", "get", "pop", "find"], m) { return "Option<${elem_of(of)}>" }
+        if m == "sum" { return elem_of(of) }
+        if m == "map" && n.b != 0 { let c = p.nodes[n.b]; let t = cx.settled(pr, c.a); return if t == "" { "" } else { "Vec<$t>" } }
+        if m == "fold" && n.n > 0 { return cx.settled(pr, p.kids[n.list]) }
+    }
+    if of.starts_with("Map<") && (m == "get" || m == "get_cloned") { return "Option<${elem_of(of)}>" }
+    ""
+}

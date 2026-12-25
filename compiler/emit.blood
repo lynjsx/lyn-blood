@@ -1,0 +1,253 @@
+/// The whole app: every .lynb file becomes Blood, and one more file is the way in from the server
+namespace lynbc
+
+/// A file that is written into the cache; src: which source it is made of (files.len(): none)
+pub struct Made { name: str, text: str, src: u64, segs: Vec<(u64, u64, u64)> }
+
+const LYN_MARKS: [str; 15] = ["auth", "permission", "rate_limit", "route", "service", "admin", "job", "schedule", "boot", "role", "public", "middleware", "gate", "migration", "page"]
+/// Names of Lyn that are services: a function that uses one needs it
+const SERVICES: [(str, str); 3] = [("Db", "lyn.Db"), ("Page", "lyn.Page"), ("Request", "lyn.Request")]
+
+pub struct Built { made: Vec<Made>, shapes: Map<u64, Shape>, wired: Vec<str> }
+
+/// What an ordinary function calls: (functions of the app, services of Lyn)
+fn Project.reads(pr: Project, d: u64) -> (Vec<u64>, Vec<str>) {
+    let q = pr.decls[d]
+    let src = pr.files[q.file].p.src
+    let ns = pr.files[q.file].ns.clone()
+    let calls: Vec<u64> = []
+    let wants: Vec<str> = []
+    let i = q.head_end
+    while i < q.end {
+        let t = next_token(src, i) catch { _ => break }
+        if t.end <= i || t.k is .End { break }
+        i = t.end
+        if t.k is .Text {
+            // $x and ${f(x)}: a rough look is enough, it only finds more
+            for s in SERVICES { if src[t.at..t.end].contains("${s.0}.") && !has(wants, s.1) { wants.push(s.1.clone()) } }
+            for k in 0..pr.decls.len() { if pr.decls[k].k is .Fn && src[t.at..t.end].contains("${pr.decls[k].name}(") { calls.push(k) } }
+            continue
+        }
+        if !(t.k is .Name) || (t.at > 0 && src.byte(t.at - 1) == '.') { continue }
+        let e = t.end
+        while byte_at(src, e) == '.' && is_word(byte_at(src, e + 1)) { e += 1; while is_word(byte_at(src, e)) { e += 1 } }
+        let whole = src[t.at..e].clone()
+        let word = src[t.at..t.end].clone()
+        for s in SERVICES { if (word == s.0 && whole != word && pr.find("$ns.$word") is .None || whole.starts_with("${s.1}.")) && !has(wants, s.1) { wants.push(s.1.clone()) } }
+        if byte_at(src, e) != '(' && byte_at(src, e) != '<' { if !(byte_at(src, t.at - 1) == '<' && pr.component(ns, whole) is .Some(_)) { continue } }
+        if pr.lookup(ns, whole) is .Some(k) { if pr.decls[k].k is .Fn { calls.push(k) } }
+        else if pr.component(ns, whole) is .Some(k) { calls.push(k) }
+        else if whole.contains(".") {
+            // a method: of which type isn't looked up, so all of that name count
+            let parts = whole.split(".")
+            let m = parts[parts.len() - 1].clone()
+            for k in 0..pr.decls.len() { if pr.decls[k].k is .Fn && pr.decls[k].name.ends_with(".$m") { calls.push(k) } }
+        }
+    }
+    (calls, wants)
+}
+
+fn service_of(w: str) -> str { if w.contains(".") || !has(OURS, w) { w.clone() } else { "lyn.$w" } }
+
+/// needs and fails that a function has only because of Lyn's own services are found, not asked for
+pub fn Project.infer(mut pr: Project) {
+    let calls: Vec<Vec<u64>> = []
+    for i in 0..pr.decls.len() {
+        if !(pr.decls[i].k is .Fn) || !pr.files[pr.decls[i].file].lyn {
+            calls.push([])
+            let w: Vec<str> = []
+            for x in pr.decls[i].needs { w.push(service_of(x)) }
+            pr.decls[i].wants = w
+            continue
+        }
+        let r = pr.reads(i)
+        for x in pr.decls[i].needs { let s = service_of(x); if !has(r.1, s) { r.1.push(s) } }
+        if pr.decls[i].comp && !has(r.1, "lyn.Web") { r.1.push("lyn.Web") }
+        pr.decls[i].wants = r.1
+        calls.push(r.0)
+    }
+    let more = true
+    while more {
+        more = false
+        for i in 0..pr.decls.len() { for k in calls[i] { let l = pr.decls[k].wants.clone(); for w in l { if !has(pr.decls[i].wants, w) { pr.decls[i].wants.push(w.clone()); more = true } } } }
+    }
+}
+
+fn Project.function_code(pr: Project, d: u64, mut o: Out) fails { Wrong } {
+    let q = pr.decls[d]
+    let p = pr.files[q.file].p
+    let ns = pr.files[q.file].ns.clone()
+    let l: Vec<(u64, u64, str)> = []
+    for m in q.marks { if has(LYN_MARKS, m.name) { l.push((m.at, m.end, "")) } }
+    ours_in(pr, ns, p.src, q.params_at, q.params_end, mut l)
+    for a in q.params { if a.cut != a.end { l.push((a.cut, a.end, "")) } }
+    ours_in(pr, ns, p.src, q.ret_at, q.ret_end, mut l)
+    if q.comp { l.push((q.params_at, q.params_at, if q.params.len() > 0 { "mut _d: lyn.Draw, " } else { "mut _d: lyn.Draw" })); l.push((q.ret_at, q.ret_end, "")) }
+    // needs
+    let missing: Vec<str> = []
+    for w in q.wants { let there = false; for x in q.needs { if service_of(x) == w { there = true } }; if !there { missing.push(w.clone()) } }
+    if missing.len() > 0 {
+        if q.needs_at != 0 { l.push((q.needs_at, q.needs_at, " ${std.text.join(missing, ", ")},")) }
+        else { l.push((q.ret_end, q.ret_end, " needs { ${std.text.join(missing, ", ")} }")) }
+    }
+    if q.needs_at != 0 { let e = q.needs_at; while byte_at(p.src, e) != '}' { e += 1 }; ours_in(pr, ns, p.src, q.needs_at, e, mut l) }
+    if q.fails_at != 0 { let e = q.fails_at; while byte_at(p.src, e) != '}' { e += 1 }; ours_in(pr, ns, p.src, q.fails_at, e, mut l) }
+    if !q.comp {
+        let i = q.head_end
+        while i < q.end {
+            let t = next_token(p.src, i) catch { _ => break }
+            if t.end <= i || t.k is .End { break }
+            i = t.end
+            if t.k is .Name && (t.at == 0 || p.src.byte(t.at - 1) != '.') { let w = p.src[t.at..t.end].clone(); if has(OURS, w) && pr.find("$ns.$w") is .None { l.push((t.at, t.at, "lyn.")) } }
+        }
+    }
+    l = sorted(l)
+    let from = q.at
+    let stop = if q.comp { q.head_end + 1 } else { q.end }
+    for c in l { if c.0 < from { continue }; o.take(p.src, from, c.0); o.put(c.2); from = c.1 }
+    o.take(p.src, from, stop)
+}
+
+struct Wires { done: Vec<str>, out: Map<str, str>, pains: Vec<(u64, Wrong)> }
+
+/// Structs and enums that travel: how, and which others with them
+fn Wires.want(mut w: Wires, pr: Project, ty: str, file: u64, at: u64) {
+    if ty == "" || is_plain(ty) || ty == "()" || ty == "int" || ty == "lyn.Node" || has(w.done, ty) { return }
+    w.done.push(ty.clone())
+    if ty.starts_with("Vec<") || is_option(ty) {
+        let e = elem_of(ty)
+        if is_option(ty) && is_option(e) { w.pains.push((file, Wrong { at, end: at + 1, text: "An Option of an Option can't travel between the server and the browser: both of its nothings would be the same there" })) }
+        w.want(pr, e, file, at)
+        return
+    }
+    let i: u64 = 0
+    if pr.find(ty) is .Some(d) { i = d } else { w.pains.push((file, Wrong { at, end: at + 1, text: "A $ty can't travel between the server and the browser: numbers, bool, str, structs, enums, Vec and Option can" })); return }
+    let q = pr.decls[i]
+    if q.generic || !(q.k is .Struct || q.k is .Enum) { w.pains.push((file, Wrong { at, end: at + 1, text: "$ty can't travel between the server and the browser" })); return }
+    let name = q.name.clone()
+    let s: str = "impl lyn.Wire for $name {\n    fn to_wire(x: $name, mut out: str) { "
+    if q.k is .Struct {
+        for j in 0..q.fields.len() { let f = q.fields[j]; w.want(pr, f.ty, q.file, f.at); s.push("out.push(\"${if j == 0 { "{" } else { "," }}\\\"${f.name}\\\":\"); x.${f.name}.to_wire(mut out); ") }
+        s.push(if q.fields.len() == 0 { "out.push(\"{}\") }\n" } else { "out.push(\"}\") }\n" })
+        s.push("    fn from_wire(c: std.json.Cursor) -> $name fails { lyn.Unfit } { $name { ")
+        for j in 0..q.fields.len() { if j > 0 { s.push(", ") }; s.push("${q.fields[j].name}: lyn.field(c, \"${q.fields[j].name}\")?") }
+        s.push(" } }\n}\n")
+    } else {
+        s.push("match x { ")
+        for k in q.kinds {
+            if k.fields.len() == 0 { s.push(".${k.name} => out.push(\"\\\"${k.name}\\\"\"), "); continue }
+            let names: str = ""
+            for j in 0..k.fields.len() { if j > 0 { names.push(", ") }; names.push(if k.named { "${k.fields[j].name}: _f$j" } else { "_f$j" }) }
+            s.push(if k.named { ".${k.name} { $names } => { " } else { ".${k.name}($names) => { " })
+            s.push("out.push(\"{\\\"type\\\":\\\"${k.name}\\\",\\\"value\\\":${if k.named { "{" } else { "[" }}\"); ")
+            for j in 0..k.fields.len() {
+                w.want(pr, k.fields[j].ty, q.file, k.fields[j].at)
+                if j > 0 { s.push("out.push(\",\"); ") }
+                if k.named { s.push("out.push(\"\\\"${k.fields[j].name}\\\":\"); ") }
+                s.push("_f$j.to_wire(mut out); ")
+            }
+            s.push("out.push(\"${if k.named { "}" } else { "]" }}}\") }, ")
+        }
+        s.push("} }\n    fn from_wire(c: std.json.Cursor) -> $name fails { lyn.Unfit } {\n")
+        s.push("        let kind = lyn.kind_of(c)?\n")
+        for k in q.kinds {
+            if k.fields.len() == 0 { s.push("        if kind == \"${k.name}\" { return .${k.name} }\n"); continue }
+            s.push("        if kind == \"${k.name}\" { let v = lyn.value_of(c)?; ")
+            let names: str = ""
+            for j in 0..k.fields.len() {
+                let f = k.fields[j]
+                s.push("let _f$j: ${f.ty} = ${if k.named { "lyn.field(v, \"${f.name}\")?" } else { "lyn.arg(v, $j, \"$j\")?" }}; ")
+                if j > 0 { names.push(", ") }
+                names.push(if k.named { "${f.name}: _f$j" } else { "_f$j" })
+            }
+            s.push(if k.named { "return .${k.name} { $names } }\n" } else { "return .${k.name}($names) }\n" })
+        }
+        s.push("        fail lyn.Unfit { at: \"one of ${kinds_of(q)}\" }\n    }\n}\n")
+    }
+    let ns = pr.files[q.file].ns.clone()
+    let had = w.out.get_cloned(ns) ?? ""
+    w.out.insert(ns, "$had$s")
+}
+fn kinds_of(d: Decl) -> str { let l: Vec<str> = []; for k in d.kinds { l.push(k.name.clone()) }; std.text.join(l, ", ") }
+
+/// What the server can call, in the order of the numbers it uses for them
+pub fn Project.build(mut pr: Project) -> Built {
+    let b = Built { made: [], shapes: Map.new(), wired: [] }
+    let w = Wires { done: [], out: Map.new(), pains: [] }
+    pr.infer()
+    let outs: Vec<Out> = []
+    for f in 0..pr.files.len() {
+        let o = Out.new()
+        if pr.files[f].lyn {
+            let from: u64 = 0
+            if pr.files[f].ns_at == 0 { o.put("namespace ${pr.files[f].ns}\n") }
+            for d in 0..pr.decls.len() {
+                if pr.decls[d].file != f { continue }
+                o.take(pr.files[f].p.src, from, pr.decls[d].at)
+                from = pr.decls[d].end
+                if !(pr.decls[d].k is .Fn) { o.take(pr.files[f].p.src, pr.decls[d].at, pr.decls[d].end); continue }
+                if (try pr.function_code(d, mut o)).err() is .Some(e) { pr.trouble(f, e, "LYN"); continue }
+                if !pr.decls[d].comp { continue }
+                let r = try pr.component_code(d, mut o)
+                if r is .Err(e) { pr.trouble(f, e, "LYN") }
+                if (move r).ok() is .Some(s) {
+                    for x in s.called { pr.decls[x].used = true; let me = pr.decls[d].full.clone(); if !has(pr.decls[x].callers, me) { pr.decls[x].callers.push(me) } }
+                    for x in s.sends { w.want(pr, x.0, f, x.1) }
+                    b.shapes.insert(d, s.clone())
+                }
+                o.put(" }")
+            }
+            o.take(pr.files[f].p.src, from, pr.files[f].p.src.len())
+        } else { o.take(pr.files[f].p.src, 0, pr.files[f].p.src.len()) }
+        outs.push(o.clone())
+    }
+    let main = pr.main_file(mut w)
+    for x in w.pains { pr.trouble(x.0, x.1, "LYN") }
+    for f in 0..pr.files.len() {
+        let name: str = pr.files[f].rel.replace("/", "__").replace(".lynb", ".blood").replace(".lblood", ".blood").clone()
+        b.made.push(Made { name: "app__$name", text: outs[f].text.clone(), src: f, segs: outs[f].segs.clone() })
+    }
+    w.out.for_each { ns, text => b.made.push(Made { name: "wire__${ns.replace(".", "__")}.blood", text: "namespace $ns\n$text", src: pr.files.len(), segs: [] }) }
+    b.made.push(Made { name: "main.blood", text: main, src: pr.files.len(), segs: [] })
+    b
+}
+
+pub fn Decl.reachable(d: Decl) -> bool { d.used || d.mark("route") is .Some(_) || d.mark("service") is .Some(_) || d.mark("admin") is .Some(_) || d.mark("job") is .Some(_) || d.mark("schedule") is .Some(_) || d.mark("boot") is .Some(_) }
+
+/// The two functions that the server calls. Everything goes through them: a number says what is meant
+fn Project.main_file(mut pr: Project, mut w: Wires) -> str {
+    let comps: str = ""
+    let fns: str = ""
+    for i in 0..pr.decls.len() {
+        let d = pr.decls[i]
+        if !(d.k is .Fn) || !pr.files[d.file].lyn { continue }
+        let args: str = ""
+        if d.comp {
+            for q in d.params {
+                if q.name == "children" && q.ty == "lyn.Node" { args.push(", lyn.inside(c)"); continue }
+                if q.ty == "lyn.Node" { args.push(", lyn.Node {}"); continue }
+                w.want(pr, q.ty, d.file, q.at)
+                if q.first != 0 { let n = pr.files[d.file].p.nodes[q.first]; args.push(", lyn.prop(c, \"${q.name}\", move ${pr.files[d.file].p.src[n.at..n.end]})?") } else { args.push(", lyn.field(c, \"${q.name}\")?") }
+            }
+            comps.push("        $i => { let d = lyn.Draw.new(); ${d.full}(mut d$args); lyn.Host.out(1, std.bytes.of_str(d.html())); 1 }\n")
+            continue
+        }
+        if !d.reachable() || d.generic { continue }
+        for j in 0..d.params.len() {
+            let q = d.params[j]
+            w.want(pr, q.ty, d.file, q.at)
+            if j > 0 { args.push(", ") }
+            if q.first != 0 { let n = pr.files[d.file].p.nodes[q.first]; args.push("lyn.arg_or(c, $j, \"${q.name}\", move ${pr.files[d.file].p.src[n.at..n.end]})?") } else { args.push("lyn.arg(c, $j, \"${q.name}\")?") }
+        }
+        w.want(pr, d.ret, d.file, d.name_at)
+        let call: str = "${d.full}($args)"
+        if d.fails.len() > 0 || d.risks.len() > 0 { call = "$call catch { e => { lyn.Host.out(3, std.bytes.of_str(\"\")); return 2 } }" }
+        fns.push(if d.ret == "()" { "        $i => { $call; lyn.Host.out(2, std.bytes.of_str(\"null\")); 1 }\n" } else { "        $i => { let r = $call; lyn.Host.out(2, std.bytes.of_str(lyn.json(r))); 1 }\n" })
+    }
+    let s: str = "/// Made by Lyn: the way in from the server\nnamespace lyn_main\n\n"
+    s.push("fn comp(at: u64, c: std.json.Cursor) -> i32 needs { lyn.Host, lyn.Web } fails { lyn.Unfit } {\n    match at {\n$comps        _ => 0\n    }\n}\n")
+    s.push("fn func(at: u64, c: std.json.Cursor) -> i32 needs { lyn.Host, lyn.Web } fails { lyn.Unfit } {\n    match at {\n$fns        _ => 0\n    }\n}\n")
+    s.push("@export(\"lyn_enter\") pub fn lyn_enter(kind: u64, at: u64, input: [u8]) -> i32 needs { lyn.Host } {\n    provide { lyn.Web.Live } {\n        let c = std.json.Cursor.new(input)\n        let r: Result<i32, lyn.Unfit> = if kind == 1 { try comp(at, c) } else { try func(at, c) }\n        match r { .Ok(n) => n, .Err(e) => { lyn.Host.out(4, std.bytes.of_str(e.at)); 3 } }\n    }\n}\n")
+    s.push("@export(\"lyn_bridge\") pub fn lyn_bridge(table: u64) -> i32 needs { lyn.Host } { lyn.Host.set(table); 1 }\n")
+    s
+}

@@ -1,0 +1,28 @@
+namespace lynbc
+
+fn wrong(src: str) -> str {
+    let pr = Project.new()
+    pr.add_file("/a/ui/pages/A.lynb", "ui/pages/A.lynb", src)
+    pr.settle()
+    let _ = pr.build()
+    let s: str = ""
+    for p in pr.problems { let l = line_of(src, p.at); s.push("${l.0}: ${p.text}\n") }
+    s
+}
+fn page(body: str) -> str { "fn count() -> u64 { 3 }\nfn A() -> Node {\n$body\n}\n" }
+
+test "what isn't possible is said, at its line" {
+    let a = wrong(page("let n = state(1)\nn = 2\nreturn (<p>{n}</p>)"))
+    assert a.starts_with("4: n is a state")
+    let b = wrong(page("let n = state(1)\nlet t = 0\nif n > 1 { t = 5 }\nreturn (<p>{t}{n}</p>)"))
+    assert b.starts_with("5: t would depend on state")
+    let c = wrong(page("return (<p onclick={() => 1}>x</p>)"))
+    assert c.starts_with("3: An event is written with a capital: onClick")
+    let d = wrong(page("let n = state(1)\nreturn (<p>{if n > count() + n { count() } else { 0 }}</p>)"))
+    assert d == ""
+    let e = wrong(page("let n = state(1)\nreturn (<p>{twice(n)}</p>)").replace("fn count() -> u64 { 3 }", "fn twice(n: u64) -> u64 { n * 2 }").clone())
+    assert e.starts_with("4: twice(...) runs on the server, and here its answer would depend on state")
+    let f = wrong(page("return (<Nope />)"))
+    assert f.starts_with("3: There is no component <Nope>")
+}
+test "nothing is wrong with an ordinary page" { assert wrong(page("let n = state(1)\nreturn (<p>{n}</p>)")) == "" }

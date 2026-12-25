@@ -1,0 +1,193 @@
+/// The way in from the program `lynb`, which is C (server/lyn_compiler.c): texts with their lengths go in, JSON comes out
+namespace lynbc
+
+extern service Caller {
+    fn to(out: u64) = "lynbc_to"
+    fn give(text: [u8]) = "lynbc_give"
+}
+
+fn line_len(all: [u8], mut at: u64) -> u64 {
+    let n: u64 = 0
+    while at < all.len() && all[at] != '\n' { n = n * 10 + (all[at] - '0').to_u64(); at += 1 }
+    at += 1
+    n
+}
+fn next_text(all: [u8], mut at: u64) -> str {
+    let n = line_len(all, mut at)
+    let b: Vec<u8> = Vec.with_capacity(n)
+    for i in at..(at + n) { b.push(all[i]) }
+    at += n
+    std.text.from_utf8(b) ?? "\u{fffd}"
+}
+
+@export("lynbc_bridge") pub fn lynbc_bridge(out: u64) -> i32 needs { Caller } { Caller.to(out); 1 }
+
+/// what: 1 the files with their errors and what is made of them, 2 only what stands in the files
+@export("lynbc_compile") pub fn lynbc_compile(what: u64, input: [u8]) -> i32 needs { Caller } {
+    let at: u64 = 0
+    let pr = Project.new()
+    let alone = next_text(input, mut at)
+    pr.alone = alone == "1"
+    let n = line_len(input, mut at)
+    for _i in 0..n {
+        let path = next_text(input, mut at)
+        let rel = next_text(input, mut at)
+        let src = next_text(input, mut at)
+        pr.add_file(path, rel, src)
+    }
+    pr.settle()
+    let b = pr.build()
+    let _ = what
+    Caller.give(std.bytes.of_str(pr.answer(b)))
+    1
+}
+
+fn Project.place(pr: Project, f: u64, at: u64) -> (u64, u64) { line_of(pr.files[f].p.src, at) }
+
+fn Project.problems_json(pr: Project, f: u64) -> str {
+    let out: str = "["
+    for p in pr.problems {
+        if p.file != f { continue }
+        if out.len() > 1 { out.push(",") }
+        let l = pr.place(f, p.at)
+        let m: str = ""
+        json_text(p.text, mut m)
+        out.push("{\"file\":${quoted(pr.files[f].path)},\"line\":${l.0},\"col\":${l.1},\"at\":${p.at},\"end\":${p.end},\"code\":\"${p.code}\",\"message\":$m}")
+    }
+    out.push("]")
+    out
+}
+
+fn mark_name(m: str) -> str {
+    match m { "auth" => "Auth", "permission" => "Permission", "rate_limit" => "RateLimit", "route" => "Endpoint", "service" => "Service", "admin" => "Admin", "job" => "Job", "schedule" => "Scheduled", "boot" => "Init", "role" => "Role", "public" => "Public", "middleware" => "Middleware", "migration" => "Migration", "page" => "Route", "gate" => "Gate", _ => "" }.clone()
+}
+fn Decl.marks_json(d: Decl) -> str {
+    let out: str = "{"
+    let guard = d.comp
+    for m in d.marks {
+        let name = mark_name(m.name)
+        if name == "" { continue }
+        if has(["Auth", "Permission", "Role", "Public"], name) { guard = true }
+        if out.len() > 1 { out.push(",") }
+        let args = m.args.clone()
+        if name == "Job" && args.len() == 0 { args.push(quoted(d.name)) }
+        out.push("\"$name\":{\"_args\":[${std.text.join(args, ",")}]")
+        for k in m.keys { out.push(",${quoted(k.0)}:${k.1}") }
+        out.push("}")
+    }
+    // the browser's code calls it: so it can be called, as in Lyn PHP
+    if d.used && !d.comp {
+        if out.len() > 1 { out.push(",") }
+        out.push("\"Rpc\":{\"_args\":[]}")
+        if !guard { out.push(",\"Public\":{\"_args\":[]}") }
+    }
+    out.push("}")
+    out
+}
+fn Project.params_json(pr: Project, d: Decl) -> str {
+    let out: str = "["
+    for q in d.params {
+        if out.len() > 1 { out.push(",") }
+        let t: str = if is_option(q.ty) { elem_of(q.ty) } else { q.ty.clone() }
+        let kind: str = if is_int(t) { "int" } else if t == "f64" { "float" } else if t == "bool" { "bool" } else if t == "str" { "string" } else { "any" }
+        out.push("{\"name\":${quoted(q.name)},\"type\":\"$kind\",\"optional\":${q.first != 0 || is_option(q.ty)},\"nullable\":${is_option(q.ty)}")
+        if is_int(t) { out.push(",\"bits\":${t[1..]},\"unsigned\":${t.starts_with("u")}") }
+        if pr.find(t) is .Some(i) { if pr.decls[i].k is .Enum { let plain = true; let l: Vec<str> = []; for k in pr.decls[i].kinds { l.push(quoted(k.name)); if k.fields.len() > 0 { plain = false } }; if plain { out.push(",\"options\":[${std.text.join(l, ",")}]") } } }
+        out.push("}")
+    }
+    out.push("]")
+    out
+}
+fn Decl.first(d: Decl, mark: str, other: str) -> str {
+    if d.mark(mark) is .Some(i) { if d.marks[i].args.len() > 0 { return d.marks[i].args[0].clone() } }
+    other.clone()
+}
+fn Decl.key(d: Decl, mark: str, names: [str], other: str) -> str {
+    if d.mark(mark) is .Some(i) { for n in names { for k in d.marks[i].keys { if k.0 == n { return k.1.clone() } } } }
+    other.clone()
+}
+
+/// [{"ast":{..},"js":"..","ok":true,"errors":[..]}, ..] of the .lynb files, and "made": the Blood
+fn Project.answer(pr: Project, b: Built) -> str {
+    let out: str = "{\"files\":["
+    let some = false
+    for f in 0..pr.files.len() {
+        if !pr.files[f].lyn { continue }
+        if some { out.push(",") }
+        some = true
+        let lists: Vec<Vec<str>> = [[], [], [], [], [], [], [], [], []]
+        let js: str = ""
+        for i in 0..pr.decls.len() {
+            let d = pr.decls[i]
+            if d.file != f || !(d.k is .Fn) { continue }
+            let line = pr.place(f, d.name_at).0
+            let base: str = "\"name\":${quoted(d.full)},\"short\":${quoted(d.name)},\"sym\":\"$i\",\"file\":${quoted(pr.files[f].path)},\"line\":$line,\"doc\":${quoted(d.doc)},\"annotations\":${d.marks_json()}"
+            if d.mark("permission") is .Some(m) { if d.marks[m].args.len() > 0 { lists[7].push("{\"key\":${d.marks[m].args[0]},\"file\":${quoted(pr.files[f].path)},\"line\":$line,\"component\":${quoted(d.name)},\"kind\":\"${if d.comp { "component_attr" } else { "function_attr" }}\",\"tag\":\"@permission\"}") } }
+            if d.comp {
+                if b.shapes.get_cloned(i) is .Some(s) {
+                    js.push(s.js)
+                    let uses: Vec<str> = []
+                    for u in s.uses { uses.push(quoted(u)) }
+                    lists[0].push("{$base,\"is_reactive\":${s.reactive},\"js\":${quoted(s.js)},\"drawn_js\":${quoted(s.drawn)},\"uses\":[${std.text.join(uses, ",")}],\"needs_blocks\":${s.blocks},\"needs_context\":false,\"needs_server\":${s.server},\"needs_live\":false,\"needs_call\":false,\"params\":${pr.params_json(d)}}")
+                }
+                continue
+            }
+            if !d.reachable() { continue }
+            let params = pr.params_json(d)
+            let who: Vec<str> = []
+            for c in d.callers { who.push(quoted(c)) }
+            lists[1].push("{$base,\"wire\":${quoted(d.full)},\"browser\":${d.used},\"signature\":${quoted(pr.files[f].p.src[d.name_at..d.ret_end])},\"params\":$params,\"takesAll\":false,\"callers\":[${std.text.join(who, ",")}]}")
+            if d.mark("route") is .Some(m) {
+                let a = d.marks[m].args.clone()
+                let method: str = if a.len() > 1 { a[0].clone() } else { "\"GET\"" }
+                let path: str = if a.len() > 1 { a[1].clone() } else if a.len() == 1 { a[0].clone() } else { "\"/\"" }
+                lists[2].push("{$base,\"method\":$method,\"path\":$path,\"fn\":${quoted(d.full)},\"params\":$params}")
+            }
+            if d.mark("boot") is .Some(_) { lists[3].push("{$base}") }
+            if d.mark("job") is .Some(_) { lists[4].push("{$base,\"type\":${d.first("job", quoted(d.name))},\"fn\":${quoted(d.full)}}") }
+            if d.mark("schedule") is .Some(_) { lists[5].push("{$base,\"cron\":${d.first("schedule", "\"\"")},\"fn\":${quoted(d.full)}}") }
+            if d.mark("admin") is .Some(_) {
+                let title = d.key("admin", ["title", "label"], quoted(d.name))
+                let ty = d.key("admin", ["type", "renderer", "kind"], "\"table\"")
+                let ad: str = "{$base,\"fn\":${quoted(d.full)},\"group\":${d.key("admin", ["group"], "\"General\"")},\"label\":$title,\"title\":$title,\"description\":${d.key("admin", ["description"], quoted(d.doc))},\"renderer\":$ty,\"type\":$ty,\"icon\":${d.key("admin", ["icon"], "\"\"")},\"order\":${d.key("admin", ["order"], "100")},\"danger\":${d.key("admin", ["danger"], "false")}"
+                for k in ["confirm", "submitLabel", "groupOrder"] { let v = d.key("admin", [k.clone()], ""); if v != "" { ad.push(",\"$k\":$v") } }
+                ad.push(",\"kind\":\"${if d.used { "rpc" } else { "admin_rpc" }}\",\"method\":\"POST\",\"params\":$params}")
+                lists[8].push(ad)
+            }
+        }
+        let errors = pr.problems_json(f)
+        out.push("{\"ast\":{\"file\":${quoted(pr.files[f].path)},\"namespace\":${quoted(pr.files[f].ns)}")
+        let names = ["components", "functions", "endpoints", "inits", "jobs", "scheduled", "permissions", "permissionUses", "admin"]
+        for i in 0..9 { out.push(",\"${names[i]}\":[${std.text.join(lists[i], ",")}]") }
+        out.push("},\"js\":${quoted(js)},\"blood\":")
+        for m in b.made { if m.src == f { out.push(quoted(m.text)) } }
+        out.push(",\"ok\":${errors == "[]"},\"errors\":$errors}")
+    }
+    out.push("],\"made\":[")
+    for i in 0..b.made.len() {
+        if i > 0 { out.push(",") }
+        let m = b.made[i]
+        let lyn = m.src < pr.files.len()
+        out.push("{\"name\":${quoted(m.name)},\"text\":${quoted(m.text)},\"src\":${if lyn { quoted(pr.files[m.src].rel) } else { "\"\"" }},\"map\":${if lyn && pr.files[m.src].lyn { quoted(pr.map_of(m)) } else { "\"\"" }}}")
+    }
+    out.push("]}")
+    out
+}
+
+/// "made line, made column, source line, source column", one line for each piece and for each of its lines
+fn Project.map_of(pr: Project, m: Made) -> str {
+    let out: str = ""
+    let src = pr.files[m.src].p.src
+    let at: u64 = 0
+    let line: u64 = 1
+    let from: u64 = 0
+    for g in m.segs {
+        while at < g.0 { if m.text.byte(at) == '\n' { line += 1; from = at + 1 }; at += 1 }
+        let there = line_of(src, g.1)
+        let sl = there.0
+        out.push("$line ${at - from + 1} $sl ${there.1}\n")
+        let end = g.0 + g.2
+        while at < end { if m.text.byte(at) == '\n' { line += 1; from = at + 1; sl += 1; out.push("$line 1 $sl 1\n") }; at += 1 }
+    }
+    out
+}

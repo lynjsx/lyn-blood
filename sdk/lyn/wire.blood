@@ -1,0 +1,146 @@
+/// Values on their way between the server and the browser. The text is exactly what JSON.stringify would write.
+namespace lyn
+
+/// Something that came in has the wrong form
+pub struct Unfit { at: str }
+
+/// The compiler writes this for the structs and enums that a page sends.
+/// A whole number beyond 2^53 is a text in JSON: the browser's numbers can't hold it, and it must not become another one.
+pub trait Wire {
+    fn to_wire(x: Self, mut out: str)
+    fn from_wire(c: std.json.Cursor) -> Self fails { Unfit }
+}
+pub const MOST: u64 = 9007199254740991
+
+pub fn json_text(s: str, mut out: str) {
+    out.push("\"")
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 32 && c != '"' && c != '\\' { continue }
+        out.push(s[from..i])
+        from = i + 1
+        if c == '"' { out.push("\\\"") } else if c == '\\' { out.push("\\\\") } else if c == '\n' { out.push("\\n") } else if c == '\r' { out.push("\\r") } else if c == '\t' { out.push("\\t") }
+        else if c == 8 { out.push("\\b") } else if c == 12 { out.push("\\f") }
+        else { let d = c % 16; out.push(if c >= 16 { r"\u001" } else { r"\u000" }); out.push("0123456789abcdef"[d.to_u64()..(d.to_u64() + 1)]) }
+    }
+    out.push(s[from..])
+    out.push("\"")
+}
+
+priv fn whole(c: std.json.Cursor) -> i64 fails { Unfit } { c.as_i64() catch { _ => std.num.parse_i64(c.as_str() catch { _ => fail Unfit { at: "a whole number" } }) catch { _ => fail Unfit { at: "a whole number" } } } }
+priv fn whole_u(c: std.json.Cursor) -> u64 fails { Unfit } { c.as_u64() catch { _ => std.num.parse_u64(c.as_str() catch { _ => fail Unfit { at: "a whole number from 0 on" } }) catch { _ => fail Unfit { at: "a whole number from 0 on" } } } }
+priv fn within(v: i64, lo: i64, hi: i64) -> i64 fails { Unfit } { if v < lo || v > hi { fail Unfit { at: "a number from $lo to $hi" } }; v }
+
+impl Wire for u64 {
+    fn to_wire(x: u64, mut out: str) { if x > MOST { out.push("\"$x\"") } else { out.push("$x") } }
+    fn from_wire(c: std.json.Cursor) -> u64 fails { Unfit } { whole_u(c)? }
+}
+impl Wire for i64 {
+    fn to_wire(x: i64, mut out: str) { if x > 9007199254740991 || x < -9007199254740991 { out.push("\"$x\"") } else { out.push("$x") } }
+    fn from_wire(c: std.json.Cursor) -> i64 fails { Unfit } { whole(c)? }
+}
+impl Wire for u8 { fn to_wire(x: u8, mut out: str) { out.push("$x") } fn from_wire(c: std.json.Cursor) -> u8 fails { Unfit } { within(whole(c)?, 0, 255)?.to_u8() } }
+impl Wire for u16 { fn to_wire(x: u16, mut out: str) { out.push("$x") } fn from_wire(c: std.json.Cursor) -> u16 fails { Unfit } { within(whole(c)?, 0, 65535)?.to_u16() } }
+impl Wire for u32 { fn to_wire(x: u32, mut out: str) { out.push("$x") } fn from_wire(c: std.json.Cursor) -> u32 fails { Unfit } { within(whole(c)?, 0, 4294967295)?.to_u32() } }
+impl Wire for i8 { fn to_wire(x: i8, mut out: str) { out.push("$x") } fn from_wire(c: std.json.Cursor) -> i8 fails { Unfit } { within(whole(c)?, -128, 127)?.to_i8() } }
+impl Wire for i16 { fn to_wire(x: i16, mut out: str) { out.push("$x") } fn from_wire(c: std.json.Cursor) -> i16 fails { Unfit } { within(whole(c)?, -32768, 32767)?.to_i16() } }
+impl Wire for i32 { fn to_wire(x: i32, mut out: str) { out.push("$x") } fn from_wire(c: std.json.Cursor) -> i32 fails { Unfit } { within(whole(c)?, -2147483648, 2147483647)?.to_i32() } }
+impl Wire for bool {
+    fn to_wire(x: bool, mut out: str) { out.push(if x { "true" } else { "false" }) }
+    fn from_wire(c: std.json.Cursor) -> bool fails { Unfit } { c.as_bool() catch { _ => fail Unfit { at: "true or false" } } }
+}
+impl Wire for str {
+    fn to_wire(x: str, mut out: str) { json_text(x, mut out) }
+    fn from_wire(c: std.json.Cursor) -> str fails { Unfit } { c.as_str() catch { _ => fail Unfit { at: "a text" } } }
+}
+impl Wire for f64 {
+    /// JSON has no NaN and no infinity: they are the texts "NaN", "inf" and "-inf"
+    fn to_wire(x: f64, mut out: str) {
+        if x != x || x - x != x - x { out.push("\"$x\""); return }
+        let s: str = "$x"
+        if s.ends_with(".0") { out.push(s[..(s.len() - 2)]) } else { out.push(s) }
+    }
+    fn from_wire(c: std.json.Cursor) -> f64 fails { Unfit } {
+        if (try c.as_f64()).ok() is .Some(v) { return v }
+        let s = c.as_str() catch { _ => fail Unfit { at: "a number" } }
+        let zero: f64 = 0.0
+        if s == "NaN" { zero / zero } else if s == "inf" { 1.0 / zero } else if s == "-inf" { -1.0 / zero } else { fail Unfit { at: "a number" } }
+    }
+}
+impl Wire for () {
+    fn to_wire(_x: (), mut out: str) { out.push("null") }
+    fn from_wire(_c: std.json.Cursor) -> () fails { Unfit } { () }
+}
+impl Wire for Node {
+    fn to_wire(x: Node, mut out: str) { out.push("["); json_text(x.html, mut out); out.push("]") }
+    fn from_wire(_c: std.json.Cursor) -> Node fails { Unfit } { fail Unfit { at: "markup, which can't come from outside" } }
+}
+impl<T: Wire> Wire for Option<T> {
+    fn to_wire(x: Option<T>, mut out: str) { match x { .Some(v) => v.to_wire(mut out), .None => out.push("null") } }
+    fn from_wire(c: std.json.Cursor) -> Option<T> fails { Unfit } {
+        if (try c.as_null()).is_ok() { return .None }
+        let v: T = Wire.from_wire(c)?
+        .Some(move v)
+    }
+}
+impl<T: Wire> Wire for Vec<T> {
+    fn to_wire(x: Vec<T>, mut out: str) {
+        out.push("[")
+        for i in 0..x.len() { if i > 0 { out.push(",") }; x[i].to_wire(mut out) }
+        out.push("]")
+    }
+    fn from_wire(c: std.json.Cursor) -> Vec<T> fails { Unfit } {
+        let l: Vec<T> = []
+        let at = std.json.Cursor.new(c.raw() catch { _ => fail Unfit { at: "a list" } })
+        if !((at.kind() catch { _ => fail Unfit { at: "a list" } }) is .Array) { fail Unfit { at: "a list" } }
+        while (at.next_elem() catch { _ => fail Unfit { at: "a list" } }) is .Some(one) {
+            let v: T = Wire.from_wire(one)?
+            l.push(move v)
+        }
+        l
+    }
+}
+
+/// A field of a struct that came in
+pub fn field<T: Wire>(c: std.json.Cursor, name: str) -> T fails { Unfit } {
+    let f = c.get_field(name) catch { _ => fail Unfit { at: "an object" } }
+    if f is .Some(at) { return Wire.from_wire(at) catch { Unfit { at: what } => fail Unfit { at: "$name: $what" } } }
+    let none = "null"
+    Wire.from_wire(std.json.Cursor.new(std.bytes.of_str(none))) catch { Unfit { at: what } => fail Unfit { at: "$name: $what" } }
+}
+/// The i-th value of a call
+pub fn arg<T: Wire>(c: std.json.Cursor, i: u64, name: str) -> T fails { Unfit } {
+    let none = std.bytes.of_str("null")
+    let at = c.index(i) catch { _ => std.json.Cursor.new(none) }
+    Wire.from_wire(at) catch { Unfit { at: what } => fail Unfit { at: "$name has to be $what" } }
+}
+pub fn json<T: Wire>(v: T) -> str { let s: str = ""; v.to_wire(mut s); s }
+/// The same for a value that the function has one of its own for
+pub fn arg_or<T: Wire>(c: std.json.Cursor, i: u64, name: str, move other: T) -> T fails { Unfit } {
+    let at = c.index(i) catch { _ => return other }
+    if (try at.as_null()).is_ok() { return other }
+    arg(c, i, name)?
+}
+/// A property of a component that has a value of its own
+pub fn prop<T: Wire>(c: std.json.Cursor, name: str, move other: T) -> T fails { Unfit } {
+    let f = c.get_field(name) catch { _ => return other }
+    if f is .Some(at) { if (try at.as_null()).is_ok() { return other }; return field(c, name)? }
+    other
+}
+/// Markup that the server drew before: what stands between the tags of a component
+pub fn inside(c: std.json.Cursor) -> Node {
+    let f = c.get_field("children") catch { _ => return Node {} }
+    if f is .Some(at) { return Node { html: at.as_str() catch { _ => "" } } }
+    Node {}
+}
+/// "Bus", or {"type":"Car","value":{..}}
+pub fn kind_of(c: std.json.Cursor) -> str fails { Unfit } {
+    if (try c.as_str()).ok() is .Some(s) { return s.clone() }
+    field(c, "type")?
+}
+pub fn value_of(c: std.json.Cursor) -> std.json.Cursor fails { Unfit } {
+    let f = c.get_field("value") catch { _ => fail Unfit { at: "an object" } }
+    if f is .Some(at) { return at }
+    fail Unfit { at: "an object with a value" }
+}

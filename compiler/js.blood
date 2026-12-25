@@ -1,0 +1,630 @@
+/// Blood -> JavaScript: what a handler does, and what is made of state in markup. The rules are in runtime/dist/blood.js:
+/// a whole number is a number, or, beyond 2^53, its digits as text; lists and structs are never changed, only replaced.
+namespace lynbc
+
+/// What the page takes along
+fn Cx.cap_add(mut cx: Cx, k: C, node: u64, text: str, at: u64) -> u64 {
+    let i = cx.caps.len()
+    if i > 0 {
+        let l = cx.caps[cx.cap].items.clone()
+        for j in l { if cx.caps[j].k == k && cx.caps[j].text == text { return j } }
+    }
+    cx.count += 1
+    cx.caps.push(Cap { k, node, name: "v${cx.count}", items: [], parent: cx.cap, text: text.clone(), shown: false, at })
+    if i > 0 { let c = cx.cap; cx.caps[c].items.push(i) }
+    i
+}
+/// The object in the browser that has what this place took along: the page's own, or that of a line of a list
+fn Cx.holder(cx: Cx, i: u64) -> str {
+    let c = i
+    while true {
+        if cx.caps[c].k is .Root { return r"$p" }
+        if cx.caps[c].k is .Loop { return "e_${cx.caps[c].name}" }
+        c = cx.caps[c].parent
+    }
+    r"$p"
+}
+fn Cx.captured(mut cx: Cx, pr: Project, i: u64, shown: bool) -> str fails { Wrong } {
+    let n = cx.n(pr, i)
+    let text = cx.source(pr, i)
+    if has_kind(pr.files[cx.file].p, i, K.Elem) { fail wrong_at(n, "Markup can't go along as a value to a part of the page that the browser draws") }
+    let ty = cx.ty(pr, i)
+    if ty == "lyn.Node" { fail wrong_at(n, "This is markup of the server (${n_text(text)}). It can't stand in a part of the page that the browser draws again: put it outside of the if or for that depends on state") }
+    let k = cx.cap_add(C.Value, i, if shown { "$text " } else { text }, n.at)
+    cx.caps[k].shown = shown
+    if !shown {
+        if cx.secret(pr, i, ty) is .Some(f) { fail wrong_at(n, "With this, $f would go to the browser. Give it only the fields that it needs") }
+        if ty != "" { cx.sends.push((ty.clone(), n.at)) }
+        // called once, though the page shows it and takes it along
+        if cx.caps[cx.caps[k].parent].k is .Root && has_kind(pr.files[cx.file].p, i, K.Call) && !cx.browser {
+            let there = false
+            for h in cx.hoist { if h.0 == i { there = true } }
+            if !there { cx.hoist.push((i, "_h_${cx.caps[k].name}")) }
+        }
+    }
+    let at = "${cx.holder(cx.caps[k].parent)}.${cx.caps[k].name}"
+    if ty == "f64" && !shown { "$$b.f($at)" } else { at }
+}
+fn n_text(s: str) -> str { if s.len() > 40 { "${s[..s.floor_char_boundary(37)]}..." } else { s.clone() } }
+
+/// A field that is a secret by its name, in something that would travel whole
+fn Cx.secret(cx: Cx, pr: Project, i: u64, ty: str) -> Option<str> {
+    let n = cx.n(pr, i)
+    if n.k is .Field { return .None } // written out by name: whoever wrote it wants it
+    let of: str = ty.clone()
+    while is_vec(of) || is_option(of) { of = elem_of(of) }
+    if pr.find(of) is .Some(d) {
+        for f in pr.decls[d].fields { for w in ["password", "secret", "token", "api_key", "private_key"] { if f.name.contains(w) { return .Some(f.name.clone()) } } }
+    }
+    .None
+}
+
+/// An expression. What only the server knows is taken along as a value.
+pub fn Cx.js(mut cx: Cx, pr: Project, i: u64) -> str fails { Wrong } {
+    let p = pr.files[cx.file].p
+    let n = p.nodes[i]
+    if cx.capture && !cx.fixed(pr, i) && !cx.live(pr, i) {
+        let calls = has_kind(p, i, K.Call)
+        if !(n.k is .Arrow) && !(n.k is .Closure) && !(n.k is .Block) && !(cx.handler && calls) && !cx.names_only(pr, i) { return cx.captured(pr, i, false)? }
+    }
+    match n.k {
+        .Int => cx.whole(pr, n)?
+        .Float => { let s: str = p.src[n.at..n.end].clone(); let t: str = s.replace("_", ""); t.replace("f64", "").clone() }
+        .Bool => p.src[n.at..n.end].clone()
+        .Char => { "${char_value(p.src[n.at..n.end])}" }
+        .Unit => "null"
+        .Text => {
+            if n.flag { fail wrong_at(n, "The browser's code can't have a text of bytes, or one over several lines") }
+            if n.n == 0 { return "\"\"" }
+            let out: str = ""
+            for j in 0..n.n {
+                let k = p.nodes[p.kids[n.list + j]]
+                if j > 0 { out.push("+") }
+                if k.k is .Words { out.push(js_text(p.texts[k.a])) }
+                else { let t = cx.ty(pr, p.kids[n.list + j]); let v = cx.js(pr, p.kids[n.list + j])?; out.push(cx.as_text(v, t, k)?) }
+            }
+            if n.n > 1 { "($out)" } else { out }
+        }
+        .Name => {
+            let name = p.src[n.s..n.e].clone()
+            if cx.find(name, n.at) is .Some(v) {
+                let x = cx.vars[v]
+                if x.live && x.what is .Let && cx.depth == 0 && !cx.browser { return cx.derived(pr, v)? }
+                return if x.ty == "f64" { "$$b.f(${x.js})" } else { x.js.clone() }
+            }
+            if pr.lookup(cx.ns, name) is .Some(d) { if pr.decls[d].k is .Const && pr.decls[d].file == cx.file { return "(${cx.js(pr, pr.decls[d].body)?})" } }
+            fail wrong_at(n, "The browser's code doesn't know $name")
+        }
+        .Field => {
+            let t = cx.ty(pr, i)
+            let head = cx.path(pr, i)
+            if head != "" && pr.find(t) is .Some(d) { if pr.decls[d].k is .Enum && cx.ty(pr, n.a) == "" { return quoted(p.src[n.s..n.e]) } }
+            let of = cx.ty(pr, n.a)
+            let name = p.src[n.s..n.e].clone()
+            let a = cx.js(pr, n.a)?
+            if of == "Event" { return "$a.$name" }
+            if of.starts_with("(") { return "$a[$name]" }
+            if t == "" { fail wrong_at(n, "Lyn can't tell the type of ${n_text(p.src[n.at..n.end].clone())}. Write the type at the let or parameter it comes from") }
+            if t == "f64" { "$$b.f($a.$name)" } else { "$a.$name" }
+        }
+        .Call => cx.call(pr, i, n)?
+        .Index => { let of = cx.ty(pr, n.a); let a = cx.js(pr, n.a)?; let b = cx.js(pr, n.b)?; if of == "" { fail wrong_at(n, "Lyn can't tell the type of this list. Write it where the list comes from") }; "$$b.at($a,$b)" }
+        .Slice => {
+            let of = cx.ty(pr, n.a)
+            let a = cx.js(pr, n.a)?
+            let b: str = if n.b != 0 { cx.js(pr, n.b)? } else { "0" }
+            let c: str = if n.c != 0 { cx.js(pr, n.c)? } else { "undefined" }
+            if n.flag { c = "$$b.add($c,1,\"u64\")" }
+            if of == "str" { "$$b.cut($a,$b,$c)" } else if is_vec(of) { "$$b.part($a,$b,$c)" } else { fail wrong_at(n, "Lyn can't tell the type of this. Write it where the value comes from") }
+        }
+        .Unary => {
+            let a = cx.js(pr, n.a)?
+            let t = cx.ty(pr, n.a)
+            let op = p.src.byte(n.s)
+            if op == '!' { if t != "" && t != "bool" { fail wrong_at(n, "Bits of numbers can't be turned in the browser's code") }; return "!$a" }
+            if op != '-' { fail wrong_at(n, "The browser's code has no ${p.src[n.s..n.e]}") }
+            if t == "f64" { return "(-$a)" }
+            if cx.n(pr, n.a).k is .Int { return "(-$a)" }
+            "$$b.sub(0,$a,\"${if t == "int" || t == "" { "i64" } else { t }}\")"
+        }
+        .Binary => cx.binary(pr, n)?
+        .If => {
+            // short ones are c ? a : b, longer ones a function that is called at once
+            if n.c != 0 && !has_kind(p, n.a, K.Is) && cx.one(pr, n.b) && cx.one(pr, n.c) {
+                let was = cx.cap
+                let c = cx.condition(pr, n.a)?
+                let a = cx.js(pr, cx.only(pr, n.b))?
+                cx.cap = was
+                cx.unless(pr, n.a)
+                let b = cx.js(pr, cx.only(pr, n.c))?
+                cx.cap = was
+                return "($c?$a:$b)"
+            }
+            cx.at_once(pr, i)?
+        }
+        .Match | .Block => cx.at_once(pr, i)?
+        .Is => {
+            let of = cx.ty(pr, n.a)
+            let v = cx.js(pr, n.a)?
+            cx.fits(pr, n.b, v, of)?
+        }
+        .OrElse => {
+            let t = cx.ty(pr, n.a)
+            if !is_option(t) { fail wrong_at(n, "?? in the browser's code needs an Option on its left") }
+            "(${cx.js(pr, n.a)?}??${cx.js(pr, n.b)?})"
+        }
+        .Mark => cx.js(pr, n.a)?
+        .List => {
+            if n.b != 0 { return "$$b.many(${cx.js(pr, cx.kid_at(pr, n, 0))?},${cx.js(pr, n.b)?})" }
+            let out: str = "["
+            for j in 0..n.n { if j > 0 { out.push(",") }; out.push(cx.js(pr, p.kids[n.list + j])?) }
+            out.push("]")
+            out
+        }
+        .Tuple => { let out: str = "["; for j in 0..n.n { if j > 0 { out.push(",") }; out.push(cx.js(pr, p.kids[n.list + j])?) }; out.push("]"); out }
+        .Struct => {
+            let out: str = "{"
+            if n.b != 0 { out.push("...${cx.js(pr, n.b)?}") }
+            for j in 0..n.n { let k = p.nodes[p.kids[n.list + j]]; if out.len() > 1 { out.push(",") }; out.push("${p.src[k.s..k.e]}:${cx.js(pr, k.a)?}") }
+            out.push("}")
+            "($out)"
+        }
+        .Variant => {
+            let name = p.src[n.s..n.e]
+            if name == "None" { return "null" }
+            if name == "Some" && n.n == 1 { return cx.js(pr, p.kids[n.list])? }
+            if n.n == 0 { return quoted(name) }
+            let out: str = if n.flag { "{" } else { "[" }
+            for j in 0..n.n { let k = p.nodes[p.kids[n.list + j]]; if j > 0 { out.push(",") }; if n.flag { out.push("${p.src[k.s..k.e]}:${cx.js(pr, k.a)?}") } else { out.push(cx.js(pr, p.kids[n.list + j])?) } }
+            out.push(if n.flag { "}" } else { "]" })
+            "({type:${quoted(name)},value:$out})"
+        }
+        .Closure | .Arrow => cx.closure(pr, n)?
+        .Question => { if !cx.handler { fail wrong_at(n, "? belongs into a handler or a function of the server") }; cx.js(pr, n.a)? }
+        _ => fail wrong_at(n, "Lyn can't take ${n_text(p.src[n.at..n.end].clone())} over into the browser's code. Put it into a function of the server and call that")
+    }
+}
+
+/// Only names of functions or types, and texts: nothing to take along
+fn Cx.names_only(cx: Cx, pr: Project, i: u64) -> bool {
+    if cx.var_of(pr, i) is .Some(_) { return false }
+    let n = cx.n(pr, i)
+    if n.k is .Call || n.k is .Index || n.k is .Elem { return false }
+    if n.k is .Field { let t = cx.ty(pr, i); if pr.find(t) is .Some(d) { return pr.decls[d].k is .Enum && cx.ty(pr, n.a) == "" }; if cx.var_of(pr, n.a) is .None && cx.n(pr, n.a).k is .Name { return false } }
+    for k in below(pr.files[cx.file].p, i) { if !cx.names_only(pr, k) { return false } }
+    true
+}
+
+fn Cx.derived(mut cx: Cx, pr: Project, v: u64) -> str fails { Wrong } {
+    let init = cx.vars[v].init
+    cx.js(pr, init)?
+}
+
+fn char_value(s: str) -> u8 { let c = byte_at(s, 1); if c != '\\' { return c }; let d = byte_at(s, 2); if d == 'n' { 10 } else if d == 't' { 9 } else if d == 'r' { 13 } else if d == '0' { 0 } else { d } }
+fn Cx.whole(cx: Cx, pr: Project, n: Node) -> str fails { Wrong } {
+    let s: str = pr.files[cx.file].p.src[n.at..n.end].clone().replace("_", "").clone()
+    for t in ["u64", "i64", "u32", "i32", "u16", "i16", "u8", "i8"] { if s.ends_with(t) { s = s[..(s.len() - t.len())].clone(); break } }
+    let v: u64 = if s.starts_with("0x") { hex(s[2..]) } else { std.num.parse_u64(s) catch { _ => fail wrong_at(n, "Write this number with digits from 0 to 9") } }
+    if v > 9007199254740991 { "\"$v\"" } else { "$v" }
+}
+
+fn Cx.as_text(cx: Cx, v: str, t: str, n: Node) -> str fails { Wrong } {
+    let _ = cx
+    if t == "str" { return v.clone() }
+    if t == "f64" { return "$$b.num($v)" }
+    if is_int(t) || t == "int" || t == "bool" { return "String($v)" }
+    if t == "" { fail wrong_at(n, "Lyn can't tell the type of this. Write it at the let or parameter it comes from") }
+    fail wrong_at(n, "The browser can't write a $t as text")
+}
+
+fn Cx.one(cx: Cx, pr: Project, i: u64) -> bool {
+    let n = cx.n(pr, i)
+    if !(n.k is .Block) { return n.k is .If }
+    if n.n != 1 { return false }
+    let k = cx.kid(pr, n, 0).k
+    !(k is .Let || k is .Assign || k is .For || k is .While || k is .Return || k is .Fail || k is .Break || k is .Continue || k is .Elem || k is .Loop)
+}
+fn Cx.only(cx: Cx, pr: Project, i: u64) -> u64 { let n = cx.n(pr, i); if n.k is .Block { cx.kid_at(pr, n, 0) } else { i } }
+
+/// A condition; behind it, `cx.cap` is where values go that are only read when its server's part holds
+pub fn Cx.condition(mut cx: Cx, pr: Project, i: u64) -> str fails { Wrong } {
+    let n = cx.n(pr, i)
+    if n.k is .Binary && pr.files[cx.file].p.src[n.s..n.e] == "&&" && cx.capture && cx.live(pr, i) {
+        let a = cx.condition(pr, n.a)?
+        let b = cx.condition(pr, n.b)?
+        return "($a&&$b)"
+    }
+    if cx.capture && !cx.live(pr, i) && !cx.fixed(pr, i) && !(cx.handler && has_kind(pr.files[cx.file].p, i, K.Call)) {
+        // the page has a true where it holds, and in there what is only read then
+        let was = cx.cap
+        cx.cap = cx.cap_add(C.If, i, "if ${cx.source(pr, i)}", n.at)
+        return "${cx.holder(was)}.${cx.caps[cx.cap].name}"
+    }
+    cx.js(pr, i)?
+}
+/// The other half of an if of which the server knows the answer
+fn Cx.unless(mut cx: Cx, pr: Project, i: u64) {
+    if cx.capture && !cx.live(pr, i) && !cx.fixed(pr, i) { cx.cap = cx.cap_add(C.Unless, i, "unless ${cx.source(pr, i)}", cx.n(pr, i).at) }
+}
+
+fn Cx.at_once(mut cx: Cx, pr: Project, i: u64) -> str fails { Wrong } {
+    let was = cx.awaits
+    cx.awaits = false
+    let s = cx.tail(pr, i, "return ")?
+    let a = cx.awaits
+    cx.awaits = was || a
+    if a { "(await (async()=>{$s})())" } else { "(()=>{$s})()" }
+}
+
+fn Cx.binary(mut cx: Cx, pr: Project, n: Node) -> str fails { Wrong } {
+    let op = pr.files[cx.file].p.src[n.s..n.e].clone()
+    if op == "&&" {
+        let was = cx.cap
+        let s = cx.condition(pr, n.a)?
+        let b = cx.js(pr, n.b)?
+        cx.cap = was
+        return "($s&&$b)"
+    }
+    if op == "||" {
+        let was = cx.cap
+        let a = cx.js(pr, n.a)?
+        cx.unless(pr, n.a)
+        let b = cx.js(pr, n.b)?
+        cx.cap = was
+        return "($a||$b)"
+    }
+    let a = cx.js(pr, n.a)?
+    let b = cx.js(pr, n.b)?
+    let t = cx.ty(pr, n.a)
+    if t == "" || t == "int" { let u = cx.ty(pr, n.b); if u != "" { t = u } }
+    cx.compute(op, a, b, t, n)?
+}
+fn Cx.compute(cx: Cx, op: str, a: str, b: str, t: str, n: Node) -> str fails { Wrong } {
+    let _ = cx
+    if op == "==" || op == "!=" {
+        if is_plain(t) || t == "int" { return "($a$op=$b)" }
+        return if op == "==" { "$$b.eq($a,$b)" } else { "!$$b.eq($a,$b)" }
+    }
+    if t == "" { fail wrong_at(n, "Lyn can't tell the type of these values. Write it at the let or parameter they come from") }
+    let ty: str = if t == "int" { "i64" } else { t.clone() }
+    if op == "<" || op == ">" || op == "<=" || op == ">=" {
+        if is_float(ty) { return "($a$op$b)" }
+        if is_int(ty) { return if op == "<" { "$$b.lt($a,$b)" } else if op == ">" { "$$b.lt($b,$a)" } else if op == "<=" { "!$$b.lt($b,$a)" } else { "!$$b.lt($a,$b)" } }
+        if ty == "str" { return "($$b.cmp($a,$b)${op}0)" }
+        fail wrong_at(n, "$op between values of the type $ty can't be computed in the browser")
+    }
+    if is_float(ty) {
+        if op == "+" || op == "-" || op == "*" || op == "/" { return "($a$op$b)" }
+        fail wrong_at(n, "$op on f64 can't be computed in the browser")
+    }
+    if !is_int(ty) { fail wrong_at(n, "$op on $ty can't be computed in the browser") }
+    let f: str = match op.byte(0) { '+' => "add", '-' => "sub", '*' => "mul", '/' => "div", '%' => "rem", '&' => "and", '|' => "or", '^' => "xor", '<' => "shl", _ => "shr" }
+    "$$b.$f($a,$b,\"$ty\")"
+}
+
+// ---------------- calls ----------------
+
+fn Cx.call(mut cx: Cx, pr: Project, i: u64, n: Node) -> str fails { Wrong } {
+    let p = pr.files[cx.file].p
+    if cx.callee(pr, n) is .Some(d) { return cx.ask(pr, n, d)? }
+    let f = p.nodes[n.a]
+    if !(f.k is .Field) {
+        let name = p.src[f.at..f.end].clone()
+        if name == "state" { fail wrong_at(n, "state(...) stands at the top of a component: let name = state(first)") }
+        fail wrong_at(n, "The browser's code doesn't know $name(...)")
+    }
+    let m = p.src[f.s..f.e].clone()
+    let of = cx.ty(pr, f.a)
+    if of == "" && cx.var_of(pr, f.a) is .None {
+        let whole = cx.path(pr, n.a)
+        if whole != "" { fail wrong_at(n, "$whole(...) is a matter of the server. Put it into a function, and call that") }
+    }
+    let a = cx.js(pr, f.a)?
+    let l: Vec<str> = []
+    for j in 0..n.n { l.push(cx.js(pr, p.kids[n.list + j])?) }
+    if n.b != 0 { l.push(cx.js(pr, n.b)?) }
+    if of == "Event" { cx.count += 0; return "$a.$m(${std.text.join(l, ",")})" }
+    if of == "" { fail wrong_at(n, "Lyn can't tell the type of ${n_text(p.src[p.nodes[f.a].at..p.nodes[f.a].end].clone())}. Write it at the let or parameter it comes from") }
+    let first: str = if l.len() > 0 { l[0].clone() } else { "" }
+    if m == "clone" && l.len() == 0 { return a }
+    if of == "str" {
+        if m == "len" { return "$$b.len($a)" }
+        if m == "is_empty" { return "($a===\"\")" }
+        if m == "contains" { return "$a.includes($first)" }
+        if m == "starts_with" { return "$a.startsWith($first)" }
+        if m == "ends_with" { return "$a.endsWith($first)" }
+        if m == "byte" || m == "trim" || m == "split" || m == "lines" || m == "replace" { return "$$b.$m(${std.text.join([a, std.text.join(l, ",")], if l.len() > 0 { "," } else { "" })})" }
+    }
+    if is_vec(of) {
+        if m == "len" { return "$a.length" }
+        if m == "is_empty" { return "($a.length===0)" }
+        if m == "contains" { return "$$b.has($a,$first)" }
+        if m == "get_cloned" { return "$$b.get($a,$first)" }
+        if m == "slice" && l.len() == 2 { return "$$b.part($a,${l[0]},${l[1]})" }
+        if m == "map" { return "$a.map((x)=>$first(x))" }
+        if m == "filter" { return "$a.filter((x)=>$first(x))" }
+        if m == "any" { return "$a.some((x)=>$first(x))" }
+        if m == "all" { return "$a.every((x)=>$first(x))" }
+    }
+    if is_option(of) {
+        if m == "is_some" { return "($a!==null)" }
+        if m == "is_none" { return "($a===null)" }
+        if m == "unwrap_or" { return "($a??$first)" }
+    }
+    if is_int(of) || of == "int" {
+        if m.starts_with("to_") { let t = m[3..].clone(); if is_int(t) { return "$$b.to($a,\"$t\")" }; if t == "f64" { return "Number($a)" } }
+    }
+    fail wrong_at(n, "Lyn can't take .$m() of $of over into the browser's code yet. Compute it in a function of the server, or in a let that doesn't depend on state")
+}
+
+/// A function of the app: the browser asks the server for it
+fn Cx.ask(mut cx: Cx, pr: Project, n: Node, d: u64) -> str fails { Wrong } {
+    let p = pr.files[cx.file].p
+    let f = pr.decls[d]
+    if !cx.handler { fail wrong_at(n, "${f.name}(...) runs on the server, and here its answer would depend on state. Ask for it in a handler and keep the answer in a state, or compute it in a let without state") }
+    if f.name.contains(".") { fail wrong_at(n, "${f.name} is a method: the browser's code can only ask the server for a function that stands alone") }
+    if f.generic { fail wrong_at(n, "${f.name} has a type to be filled in: the browser's code can't ask for it") }
+    if n.n > f.params.len() { fail wrong_at(n, "${f.name} takes ${f.params.len()} values, here are ${n.n}") }
+    let l: Vec<str> = []
+    for j in 0..n.n {
+        let k = p.nodes[p.kids[n.list + j]]
+        if k.k is .Label {
+            // by name: where the function has it
+            let at: u64 = 99
+            for q in 0..f.params.len() { if f.params[q].name == p.src[k.s..k.e] { at = q } }
+            if at == 99 { fail wrong_at(k, "${f.name} has no ${p.src[k.s..k.e]}") }
+            while l.len() < at { l.push("null") }
+            let v = cx.js(pr, k.a)?
+            if at < l.len() { l[at] = v } else { l.push(v) }
+        } else { let v = cx.js(pr, p.kids[n.list + j])?; l.push(if f.params[j].ty == "f64" { "$$b.n($v)" } else { v }) }
+    }
+    for q in n.n..f.params.len() { if f.params[q].first == 0 && !is_option(f.params[q].ty) && q >= l.len() { fail wrong_at(n, "${f.name} needs a value for ${f.params[q].name}") } }
+    cx.called.push(d)
+    cx.server = true
+    cx.awaits = true
+    "(await __lyn.callServer(${quoted(f.full)},[${std.text.join(l, ",")}]))"
+}
+
+fn Cx.closure(mut cx: Cx, pr: Project, n: Node) -> str fails { Wrong } {
+    let p = pr.files[cx.file].p
+    let l: Vec<str> = []
+    for j in 0..n.n { l.push(js_name(p.src[p.nodes[p.kids[n.list + j]].s..p.nodes[p.kids[n.list + j]].e].clone())) }
+    let was = cx.awaits
+    cx.awaits = false
+    cx.depth += 1
+    let b = cx.tail(pr, n.a, "return ")?
+    cx.depth -= 1
+    if cx.awaits { fail wrong_at(n, "The server can't be asked inside of a closure: do it in a for") }
+    cx.awaits = was
+    "((${std.text.join(l, ",")})=>{$b})"
+}
+
+/// A handler of an element: ($s, $p, e) => { .. }
+pub fn Cx.handles(mut cx: Cx, pr: Project, i: u64) -> str fails { Wrong } {
+    let p = pr.files[cx.file].p
+    let n = p.nodes[i]
+    if !(n.k is .Arrow) { fail wrong_at(n, "A handler is written (e) => ... or () => ...") }
+    if n.n > 1 { fail wrong_at(n, "A handler gets one value: the event") }
+    let e: str = if n.n == 1 { js_name(p.src[p.nodes[p.kids[n.list]].s..p.nodes[p.kids[n.list]].e].clone()) } else { "_e" }
+    let was = (cx.awaits, cx.handler, cx.depth)
+    cx.awaits = false
+    cx.handler = true
+    cx.depth += 1
+    let b = cx.tail(pr, n.a, "")?
+    let a: str = if cx.awaits { "async " } else { "" }
+    cx.awaits = was.0
+    cx.handler = was.1
+    cx.depth = was.2
+    "$a($$s,$$p,$e)=>{$b}"
+}
+
+// ---------------- statements ----------------
+
+/// A statement whose value goes where `to` says: "return ", or "" for nowhere
+pub fn Cx.tail(mut cx: Cx, pr: Project, i: u64, to: str) -> str fails { Wrong } {
+    let p = pr.files[cx.file].p
+    let n = p.nodes[i]
+    match n.k {
+        .Block => {
+            let out: str = ""
+            for j in 0..n.n { out.push(cx.tail(pr, p.kids[n.list + j], if j + 1 == n.n { to } else { "" })?) }
+            out
+        }
+        .Let => {
+            if n.b == 0 { return "let ${js_name(p.src[n.s..n.e].clone())};" }
+            let v = cx.js(pr, n.b)?
+            if n.a != 0 {
+                cx.count += 1
+                let t = "_${cx.count}"
+                let of = cx.ty(pr, n.b)
+                let fits = cx.fits(pr, n.a, t, of)?
+                let binds = cx.binds(pr, n.a, t, of)
+                if n.c == 0 { return "const $t=$v;$binds" }
+                return "const $t=$v;if(!($fits)){${cx.tail(pr, n.c, "")?}}$binds"
+            }
+            "let ${js_name(p.src[n.s..n.e].clone())}=$v;"
+        }
+        .Assign => cx.assign(pr, n)?
+        .If => {
+            let was = cx.cap
+            let c = cx.condition(pr, n.a)?
+            let binds = cx.is_binds(pr, n.a)?
+            let a = cx.tail(pr, n.b, to)?
+            cx.cap = was
+            if n.c == 0 { return "if($c){$binds$a}" }
+            cx.unless(pr, n.a)
+            let b = cx.tail(pr, n.c, to)?
+            cx.cap = was
+            "if($c){$binds$a}else{$b}"
+        }
+        .Match => {
+            cx.count += 1
+            let t = "_${cx.count}"
+            let of = cx.ty(pr, n.a)
+            let v = cx.js(pr, n.a)?
+            let out: str = "const $t=$v;"
+            for j in 0..n.n {
+                let arm = p.nodes[p.kids[n.list + j]]
+                if j > 0 { out.push("else ") }
+                let c = cx.fits(pr, arm.a, t, of)?
+                let binds = cx.binds(pr, arm.a, t, of)
+                if arm.b != 0 {
+                    if binds != "" { fail wrong_at(arm, "An if behind a pattern that names something can't be taken over into the browser's code: write the if behind the =>") }
+                    c = "$c&&${cx.js(pr, arm.b)?}"
+                }
+                out.push("if($c){$binds${cx.tail(pr, arm.c, to)?}}")
+            }
+            "{$out}"
+        }
+        .For => {
+            let list = cx.js_list(pr, n.a)?
+            let of = cx.ty(pr, n.a)
+            cx.count += 1
+            let t = "_${cx.count}"
+            let b = cx.tail(pr, n.c, "")?
+            let binds = cx.binds(pr, n.b, t, if of == "Range" { cx.range_type(pr, n.a) } else { elem_of(of) })
+            "for(const $t of $list){$binds$b}"
+        }
+        .While => { let c = cx.js(pr, n.a)?; let b = cx.tail(pr, n.c, "")?; "while($c){$b}" }
+        .Break => { if n.a != 0 { fail wrong_at(n, "break with a value can't be taken over into the browser's code") }; "break;" }
+        .Continue => "continue;"
+        .Return => { if n.a == 0 { "return;" } else { "return ${cx.js(pr, n.a)?};" } }
+        .Call => {
+            if cx.change(pr, n)? is .Some(s) { return s }
+            "$to${cx.js(pr, i)?};"
+        }
+        .Elem => fail wrong_at(n, "Markup in a handler goes nowhere: change a state, and show it with it")
+        _ => "$to${cx.js(pr, i)?};"
+    }
+}
+
+pub fn Cx.js_list(mut cx: Cx, pr: Project, i: u64) -> str fails { Wrong } {
+    let n = cx.n(pr, i)
+    if n.k is .Range {
+        let a: str = if n.a != 0 { cx.js(pr, n.a)? } else { "0" }
+        if n.b == 0 { fail wrong_at(n, "This range needs an end") }
+        return "$$b.range($a,${cx.js(pr, n.b)?},${n.flag})"
+    }
+    let t = cx.ty(pr, i)
+    if !is_vec(t) { fail wrong_at(n, if t == "" { "Lyn can't tell the type of this list. Write it where the list comes from" } else { "The browser's code goes through lists and ranges; this is a $t" }) }
+    cx.js(pr, i)?
+}
+
+/// The names of `x is .Some(y)` in a condition
+fn Cx.is_binds(mut cx: Cx, pr: Project, i: u64) -> str fails { Wrong } {
+    let n = cx.n(pr, i)
+    if n.k is .Binary && pr.files[cx.file].p.src[n.s..n.e] == "&&" { return "${cx.is_binds(pr, n.a)?}${cx.is_binds(pr, n.b)?}" }
+    if n.k is .Is {
+        if cx.capture && !cx.live(pr, i) { return "" }
+        let v = cx.js(pr, n.a)?
+        return cx.binds(pr, n.b, v, cx.ty(pr, n.a))
+    }
+    ""
+}
+
+/// Does the value v fit the pattern?
+fn Cx.fits(mut cx: Cx, pr: Project, i: u64, v: str, ty: str) -> str fails { Wrong } {
+    let p = pr.files[cx.file].p
+    let n = p.nodes[i]
+    match n.k {
+        .PAny | .PName => "true"
+        .PValue => { let x = cx.js(pr, n.a)?; cx.compute("==", v, x, if is_plain(ty) { ty } else { cx.ty(pr, n.a) }, n)? }
+        .POr => { let out: str = "("; for j in 0..n.n { if j > 0 { out.push("||") }; out.push(cx.fits(pr, p.kids[n.list + j], v, ty)?) }; out.push(")"); out }
+        .PTuple => { let l = tuple_args(ty); let out: str = "(true"; for j in 0..n.n { out.push("&&"); out.push(cx.fits(pr, p.kids[n.list + j], "$v[$j]", if j < l.len() { l[j].clone() } else { "" })?) }; out.push(")"); out }
+        .PVariant => {
+            let name = p.src[n.s..n.e].clone()
+            if name == "None" { return "($v===null)" }
+            if name == "Some" { if n.n == 0 { return "($v!==null)" }; let s = cx.fits(pr, p.kids[n.list], v, elem_of(ty))?; return if s == "true" { "($v!==null)" } else { "($v!==null&&$s)" } }
+            if ty == "" { fail wrong_at(n, "Lyn can't tell the type of what is compared here. Write it where the value comes from") }
+            let payload = false
+            if pr.find(ty) is .Some(d) {
+                if pr.decls[d].k is .Struct { payload = false; let out: str = "(true"; for j in 0..n.n { let k = p.nodes[p.kids[n.list + j]]; let f = p.src[k.s..k.e]; out.push("&&"); out.push(cx.fits(pr, k.a, "$v.$f", pr.kind_type(ty, name, f))?) }; out.push(")"); return out }
+                for k in pr.decls[d].kinds { if k.name == name { payload = k.fields.len() > 0 } }
+            }
+            if !payload { return "($v===${quoted(name)})" }
+            let out: str = "($v.type===${quoted(name)}"
+            for j in 0..n.n {
+                let k = p.nodes[p.kids[n.list + j]]
+                let f: str = if k.k is .Label { p.src[k.s..k.e].clone() } else { "$j" }
+                let s = cx.fits(pr, if k.k is .Label { k.a } else { p.kids[n.list + j] }, if k.k is .Label { "$v.value.$f" } else { "$v.value[$f]" }, pr.kind_type(ty, name, f))?
+                if s != "true" { out.push("&&"); out.push(s) }
+            }
+            out.push(")")
+            out
+        }
+        _ => "true"
+    }
+}
+/// const lines for the names in a pattern
+pub fn Cx.binds(cx: Cx, pr: Project, i: u64, v: str, ty: str) -> str {
+    let p = pr.files[cx.file].p
+    let n = p.nodes[i]
+    match n.k {
+        .PName => { let word = p.src[n.s..n.e].clone(); let name = js_name(word); if name == v { "" } else { "let $name=$v;" } }
+        .PTuple => { let l = tuple_args(ty); let out: str = ""; for j in 0..n.n { out.push(cx.binds(pr, p.kids[n.list + j], "$v[$j]", if j < l.len() { l[j].clone() } else { "" })) }; out }
+        .PVariant => {
+            let name = p.src[n.s..n.e].clone()
+            if name == "Some" { return if n.n == 0 { "" } else { cx.binds(pr, p.kids[n.list], v, elem_of(ty)) } }
+            let whole = false
+            if pr.find(ty) is .Some(d) { whole = pr.decls[d].k is .Struct }
+            let out: str = ""
+            for j in 0..n.n {
+                let k = p.nodes[p.kids[n.list + j]]
+                let f: str = if k.k is .Label { p.src[k.s..k.e].clone() } else { "$j" }
+                out.push(cx.binds(pr, if k.k is .Label { k.a } else { p.kids[n.list + j] }, if whole { "$v.$f" } else if k.k is .Label { "$v.value.$f" } else { "$v.value[$f]" }, pr.kind_type(ty, name, f)))
+            }
+            out
+        }
+        _ => ""
+    }
+}
+
+// ---------------- changing ----------------
+
+/// a.b[2].c -> its variable and the way from there
+fn Cx.place(mut cx: Cx, pr: Project, i: u64) -> (u64, Vec<str>) fails { Wrong } {
+    let n = cx.n(pr, i)
+    if n.k is .Name {
+        if cx.var_of(pr, i) is .Some(v) {
+            let x = cx.vars[v]
+            if x.what is .Own || x.what is .State || (x.what is .Arg && x.ty != "Event") { return (v, []) }
+            if x.live { fail wrong_at(n, "${x.name} is computed from state: change the state it is made of") }
+            fail wrong_at(n, "${x.name} is a value of the server: a handler can't change it. Make it a state: let ${x.name} = state(...)") }
+        fail wrong_at(n, "${cx.word(pr, n)} can't be changed here")
+    }
+    if n.k is .Field { let r = cx.place(pr, n.a)?; let f = cx.word(pr, n); r.1.push(if is_digit(byte_at(f, 0)) { f } else { quoted(f) }); return r }
+    if n.k is .Index { let r = cx.place(pr, n.a)?; let b = cx.js(pr, n.b)?; r.1.push(b); return r }
+    fail wrong_at(n, "Only a state, a let of this handler, or a part of them can be changed")
+}
+fn Cx.put(cx: Cx, v: u64, way: Vec<str>, value: str) -> str {
+    let x = cx.vars[v].js.clone()
+    if way.len() == 0 { "$x=$value;" } else { "$x=$$b.put($x,[${std.text.join(way, ",")}],$value);" }
+}
+fn Cx.assign(mut cx: Cx, pr: Project, n: Node) -> str fails { Wrong } {
+    let op = pr.files[cx.file].p.src[n.s..n.e].clone()
+    let a = cx.n(pr, n.a)
+    if a.k is .Name && cx.word(pr, a) == "_" { return "${cx.js(pr, n.b)?};" }
+    if cx.ty(pr, a.a) == "Event" && a.k is .Field { return "${cx.js(pr, n.a)?}=${cx.js(pr, n.b)?};" }
+    let at = cx.place(pr, n.a)?
+    if op == "=" { let v = cx.js(pr, n.b)?; return cx.put(at.0, at.1, v) }
+    let old = cx.js(pr, n.a)?
+    let v = cx.js(pr, n.b)?
+    let ty = cx.ty(pr, n.a)
+    let r = cx.compute(op[..(op.len() - 1)], old, v, ty, n)?
+    cx.put(at.0, at.1, r)
+}
+/// xs.push(x) and its like as a statement: the place gets a new list
+fn Cx.change(mut cx: Cx, pr: Project, n: Node) -> Option<str> fails { Wrong } {
+    let p = pr.files[cx.file].p
+    let f = p.nodes[n.a]
+    if !(f.k is .Field) || cx.callee(pr, n) is .Some(_) { return .None }
+    let m = p.src[f.s..f.e].clone()
+    let of = cx.ty(pr, f.a)
+    if !(is_vec(of) && has(["push", "clear", "remove", "swap_remove", "insert", "pop", "truncate", "reverse"], m)) && !(of == "str" && (m == "push" || m == "clear")) { return .None }
+    let at = cx.place(pr, f.a)?
+    let old = cx.js(pr, f.a)?
+    let l: Vec<str> = [old]
+    for j in 0..n.n { l.push(cx.js(pr, p.kids[n.list + j])?) }
+    if of == "str" { return .Some(cx.put(at.0, at.1, if m == "clear" { "\"\"" } else { "(${std.text.join(l, "+")})" })) }
+    .Some(cx.put(at.0, at.1, "$$b.$m(${std.text.join(l, ",")})"))
+}

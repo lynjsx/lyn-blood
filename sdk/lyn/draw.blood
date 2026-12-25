@@ -1,0 +1,241 @@
+/// What a component draws into. The compiler writes the calls; apps don't make them themselves.
+namespace lyn
+
+/// Finished markup: what a component gets as `children`, and what `let part = <p>..</p>` holds.
+pub struct Node { priv html: str = "" }
+
+/// One component that is being drawn
+priv struct Frame { name: str, state: str = "", props: str = "", calls: str = "", live: str = "", id: u64 = 0, inner: bool = false, wrapped: bool = false }
+
+/// The page so far. `inner` counts the parts that the browser draws itself: in them there are no marks for it.
+pub struct Draw {
+    priv out: str = ""
+    priv frames: Vec<Frame> = []
+    priv inner: u64 = 0
+    priv kept: Vec<str> = []
+}
+
+pub fn Draw.new() -> Draw { Draw {} }
+pub fn Draw.html(d: Draw) -> str { d.out.clone() }
+
+/// false: whoever asks may not see this component
+pub fn Draw.begin(mut d: Draw, name: str) -> bool needs { Web } {
+    if !Web.may_draw(name) { return false }
+    d.frames.push(Frame { name: name.clone(), inner: d.inner > 0 })
+    true
+}
+fn Draw.inner_here(d: Draw) -> bool { d.frames[d.frames.len() - 1].inner }
+
+pub fn Draw.raw(mut d: Draw, s: str) { d.out.push(s) }
+/// A place that the browser finds again; in a part that it draws itself there is none
+pub fn Draw.mark(mut d: Draw, s: str) { if d.inner == 0 { d.out.push(s) } }
+pub fn Draw.enter(mut d: Draw) { d.inner += 1 }
+pub fn Draw.leave(mut d: Draw) { d.inner -= 1 }
+
+pub fn Draw.state<T: Wire>(mut d: Draw, name: str, v: T) { let f = d.frames.len() - 1; member(mut d.frames[f].state, name, v) }
+/// A value of the server that the browser's code reads
+pub fn Draw.prop<T: Wire>(mut d: Draw, name: str, v: T) { let f = d.frames.len() - 1; member(mut d.frames[f].props, name, v) }
+/// The same, written piece by piece: a list of which only some fields go to the page
+pub fn Draw.part(mut d: Draw, s: str) { let f = d.frames.len() - 1; d.frames[f].props.push(s) }
+pub fn Draw.part_name(mut d: Draw, name: str) {
+    let f = d.frames.len() - 1
+    let n = d.frames[f].props.len()
+    if n > 0 && d.frames[f].props.byte(n - 1) != '{' { d.frames[f].props.push(",") }
+    d.frames[f].props.push("\"$name\":")
+}
+/// One more line of a list
+pub fn Draw.part_next(mut d: Draw) {
+    let f = d.frames.len() - 1
+    let n = d.frames[f].props.len()
+    d.frames[f].props.push(if d.frames[f].props.byte(n - 1) == '[' { "{" } else { ",{" })
+}
+pub fn Draw.part_value<T: Wire>(mut d: Draw, v: T) { let f = d.frames.len() - 1; v.to_wire(mut d.frames[f].props) }
+/// The text that the page shows for it
+pub fn Draw.part_shown<T: Shown>(mut d: Draw, v: T) { let f = d.frames.len() - 1; json_text(v.shown(), mut d.frames[f].props) }
+pub fn Draw.live(mut d: Draw, name: str, channel: str) { let f = d.frames.len() - 1; member(mut d.frames[f].live, name, channel) }
+/// An answer of a server function in markup that the browser draws again: it asks for the next one itself
+pub fn Draw.called<T: Wire>(mut d: Draw, key: str, v: T) {
+    let f = d.frames.len() - 1
+    let i = if d.frames[f].inner { 0 } else { f }
+    let k: str = ""
+    key.to_wire(mut k)
+    if d.frames[i].calls.contains("$k:") { return }
+    if d.frames[i].calls != "" { d.frames[i].calls.push(",") }
+    d.frames[i].calls.push("$k:")
+    v.to_wire(mut d.frames[i].calls)
+}
+priv fn member<T: Wire>(mut to: str, name: str, v: T) {
+    if to != "" { to.push(",") }
+    to.push("\"$name\":")
+    v.to_wire(mut to)
+}
+
+/// The mark of a component's own element, behind its tag's name
+pub fn Draw.root(mut d: Draw, state: bool) needs { Web } {
+    let f = d.frames.len() - 1
+    if d.frames[f].inner {
+        if !state { return }
+        let s: str = "{${d.frames[f].state}}"
+        d.out.push(" data-pe-s=\"")
+        escape(s, mut d.out)
+        d.out.push("\"")
+        return
+    }
+    let name = d.frames[f].name.clone()
+    let id = Web.island(name)
+    d.frames[f].id = id
+    d.out.push(" data-pe-id=\"c$id\" data-pe-comp=\"$name\"")
+}
+/// A component without an element of its own around it
+pub fn Draw.wrap(mut d: Draw, state: bool) needs { Web } {
+    let f = d.frames.len() - 1
+    if d.frames[f].inner && !state { return }
+    d.out.push("<div style=\"display:contents\"")
+    d.root(state)
+    d.out.push(">")
+    d.frames[f].wrapped = true
+}
+pub fn Draw.el(mut d: Draw, n: u64) { if d.inner == 0 { d.out.push(" data-pe-e=\"$n\"") } }
+
+pub fn Draw.finish(mut d: Draw) {
+    let f = d.frames.pop() catch { _ => return }
+    if f.wrapped { d.out.push("</div>") }
+    if f.id == 0 { return }
+    d.out.push("<script type=\"application/json\" data-pe-state=\"c${f.id}\">")
+    let s: str = "{\"state\":{${f.state}},\"props\":{${f.props}}"
+    if f.calls != "" { s.push(",\"calls\":{${f.calls}}") }
+    if f.live != "" { s.push(",\"live\":{${f.live}}") }
+    s.push("}")
+    script_text(s, mut d.out)
+    d.out.push("</script>")
+}
+
+/// JSON inside of a <script>: nothing in it may end the script or begin another
+priv fn script_text(s: str, mut out: str) {
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let to: str = if c == '<' { r"\u003c" } else if c == '>' { r"\u003e" } else if c == '&' { r"\u0026" } else { "" }
+        if to != "" { out.push(s[from..i]); out.push(to); from = i + 1 }
+    }
+    out.push(s[from..])
+}
+
+/// Markup that is a value: what is drawn between keep and kept
+pub fn Draw.keep(mut d: Draw) { let was = std.mem.take(mut d.out); d.kept.push(move was) }
+pub fn Draw.kept(mut d: Draw) -> Node {
+    let was = d.kept.pop() catch { _ => "" }
+    Node { html: std.mem.replace(mut d.out, move was) }
+}
+
+pub fn escape(s: str, mut out: str) {
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let to: str = if c == '<' { "&lt;" } else if c == '>' { "&gt;" } else if c == '&' { "&amp;" } else if c == '"' { "&quot;" } else if c == '\'' { "&#39;" } else { "" }
+        if to != "" { out.push(s[from..i]); out.push(to); from = i + 1 }
+    }
+    out.push(s[from..])
+}
+
+// ---------------- text ----------------
+
+/// What may stand in the page as `{value}`: text, numbers, markup, an Option of them, a list of markup
+pub trait Text { fn draw(x: Self, mut d: Draw) }
+pub fn Draw.text<T: Text>(mut d: Draw, x: T) { x.draw(mut d) }
+
+impl Text for str { fn draw(x: str, mut d: Draw) { escape(x, mut d.out) } }
+impl Text for u8 { fn draw(x: u8, mut d: Draw) { d.out.push("$x") } }
+impl Text for u16 { fn draw(x: u16, mut d: Draw) { d.out.push("$x") } }
+impl Text for u32 { fn draw(x: u32, mut d: Draw) { d.out.push("$x") } }
+impl Text for u64 { fn draw(x: u64, mut d: Draw) { d.out.push("$x") } }
+impl Text for i8 { fn draw(x: i8, mut d: Draw) { d.out.push("$x") } }
+impl Text for i16 { fn draw(x: i16, mut d: Draw) { d.out.push("$x") } }
+impl Text for i32 { fn draw(x: i32, mut d: Draw) { d.out.push("$x") } }
+impl Text for i64 { fn draw(x: i64, mut d: Draw) { d.out.push("$x") } }
+impl Text for f64 { fn draw(x: f64, mut d: Draw) { d.out.push("$x") } }
+impl Text for Node { fn draw(x: Node, mut d: Draw) { d.out.push(x.html) } }
+impl<T: Text> Text for Option<T> { fn draw(x: Option<T>, mut d: Draw) { match x { .Some(v) => v.draw(mut d), .None => {} } } }
+impl<T: Text> Text for Vec<T> { fn draw(x: Vec<T>, mut d: Draw) { for v in x { v.draw(mut d) } } }
+
+/// The same without markup: what goes to the browser's code as a text
+pub trait Shown { fn shown(x: Self) -> str }
+impl Shown for str { fn shown(x: str) -> str { x.clone() } }
+impl Shown for u8 { fn shown(x: u8) -> str { "$x" } }
+impl Shown for u16 { fn shown(x: u16) -> str { "$x" } }
+impl Shown for u32 { fn shown(x: u32) -> str { "$x" } }
+impl Shown for u64 { fn shown(x: u64) -> str { "$x" } }
+impl Shown for i8 { fn shown(x: i8) -> str { "$x" } }
+impl Shown for i16 { fn shown(x: i16) -> str { "$x" } }
+impl Shown for i32 { fn shown(x: i32) -> str { "$x" } }
+impl Shown for i64 { fn shown(x: i64) -> str { "$x" } }
+impl Shown for f64 { fn shown(x: f64) -> str { "$x" } }
+impl<T: Shown> Shown for Option<T> { fn shown(x: Option<T>) -> str { match x { .Some(v) => v.shown(), .None => "" } } }
+
+// ---------------- attributes ----------------
+
+pub enum Attr { Gone, Yes, No, Is(str) }
+pub trait AttrValue { fn attr(x: Self) -> Attr }
+impl AttrValue for str { fn attr(x: str) -> Attr { .Is(x.clone()) } }
+impl AttrValue for bool { fn attr(x: bool) -> Attr { if x { .Yes } else { .No } } }
+impl AttrValue for u8 { fn attr(x: u8) -> Attr { .Is("$x") } }
+impl AttrValue for u16 { fn attr(x: u16) -> Attr { .Is("$x") } }
+impl AttrValue for u32 { fn attr(x: u32) -> Attr { .Is("$x") } }
+impl AttrValue for u64 { fn attr(x: u64) -> Attr { .Is("$x") } }
+impl AttrValue for i8 { fn attr(x: i8) -> Attr { .Is("$x") } }
+impl AttrValue for i16 { fn attr(x: i16) -> Attr { .Is("$x") } }
+impl AttrValue for i32 { fn attr(x: i32) -> Attr { .Is("$x") } }
+impl AttrValue for i64 { fn attr(x: i64) -> Attr { .Is("$x") } }
+impl AttrValue for f64 { fn attr(x: f64) -> Attr { .Is("$x") } }
+impl<T: AttrValue> AttrValue for Option<T> { fn attr(x: Option<T>) -> Attr { match x { .Some(v) => v.attr(), .None => .Gone } } }
+
+priv const ALONE: [str; 10] = ["disabled", "checked", "selected", "readonly", "required", "multiple", "hidden", "open", "autofocus", "novalidate"]
+priv const URLS: [str; 9] = ["href", "xlink:href", "src", "action", "formaction", "poster", "cite", "srcset", "data"]
+priv fn is_one(l: [str], s: str) -> bool { for x in l { if x == s { return true } }; false }
+
+pub fn Draw.attr<T: AttrValue>(mut d: Draw, name: str, x: T) {
+    let low = lower(name)
+    let says = low.starts_with("aria-") || low == "draggable" || low == "spellcheck" || low == "contenteditable"
+    let v = x.attr()
+    let text: str = match v {
+        .Gone => { return }
+        .Yes => { if says { "true" } else { d.out.push(" $name"); return } }
+        .No => { if says { "false" } else { return } }
+        .Is(s) => s.clone()
+    }
+    if is_one(ALONE, low) { if text != "" && text != "0" { d.out.push(" $name") }; return }
+    if is_one(URLS, low) { text = safe_url(text, low) }
+    d.out.push(" $name=\"")
+    escape(text, mut d.out)
+    d.out.push("\"")
+}
+
+fn lower(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    for i in 0..s.len() { let c = s.byte(i); b.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c }) }
+    b.to_str() ?? ""
+}
+
+/// The address, or about:blank when it could run a script (javascript:, data:text/html): as the browser's part has it
+pub fn safe_url(url: str, name: str) -> str {
+    if name == "srcset" {
+        for one in url.split(",") {
+            let u = one.trim().clone()
+            let n: u64 = 0
+            while n < u.len() && u.byte(n) > ' ' { n += 1 }
+            let first: str = u[..n].clone()
+            if safe_url(first, "src") != first { return "about:blank" }
+        }
+        return url.clone()
+    }
+    let bare = std.bytes.Bytes.new()
+    for i in 0..url.len() { let c = url.byte(i); if c <= ' ' && bare.len() == 0 { continue }; if c == '\t' || c == '\n' || c == '\r' { continue }; bare.push_byte(c) }
+    let b = lower(bare.to_str() ?? "")
+    let n: u64 = 0
+    while n < b.len() && ((b.byte(n) >= 'a' && b.byte(n) <= 'z') || (n > 0 && ((b.byte(n) >= '0' && b.byte(n) <= '9') || b.byte(n) == '+' || b.byte(n) == '.' || b.byte(n) == '-'))) { n += 1 }
+    if n == 0 || n >= b.len() || b.byte(n) != ':' { return url.clone() }
+    let scheme = b[..n]
+    if is_one(["http", "https", "mailto", "tel", "sms", "blob"], scheme) { return url.clone() }
+    if scheme == "data" && (name == "src" || name == "poster") && b.starts_with("data:image/") { return url.clone() }
+    "about:blank"
+}
