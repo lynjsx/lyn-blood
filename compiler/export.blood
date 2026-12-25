@@ -126,7 +126,7 @@ fn Project.answer(pr: Project, b: Built) -> str {
             if d.comp {
                 if b.shapes.get_cloned(i) is .Some(s) {
                     js.push(s.js)
-                    lists[0].push("{$base,\"is_reactive\":${s.reactive},\"js\":${quoted(s.js)},\"drawn_js\":${quoted(s.drawn)},\"uses\":[],\"needs_blocks\":${s.blocks},\"needs_context\":false,\"needs_server\":${s.server},\"needs_live\":false,\"needs_call\":false,\"params\":${pr.params_json(d)}}")
+                    lists[0].push("{$base,\"is_reactive\":${s.reactive},\"js\":${quoted(s.js)},\"drawn_js\":${quoted(s.drawn)},\"uses\":[],\"needs_blocks\":${s.blocks},\"needs_context\":${s.context},\"needs_server\":${s.server},\"needs_live\":false,\"needs_call\":false,\"params\":${pr.params_json(d)}}")
                 }
                 continue
             }

@@ -36,6 +36,20 @@ fn Search(who: str = "you") -> Node {
     )
 }
 `,
+  'ui/pages/NotFound.lynb': `fn NotFound() -> Node { <h1>Nothing here</h1> }
+`,
+  'ui/pages/shop/Layout.lynb': `fn Layout(children: Node) -> Node {
+    let cart = context("cart", [1u64])
+    let open = state(false)
+    return <div id="shop"><b>{cart.len()} in the cart</b><button id="menu" onClick={() => open = !open}>{if open { "-" } else { "+" }}</button>{children}</div>
+}
+`,
+  'ui/pages/shop/Index.lynb': `fn Index() -> Node {
+    let cart = context("cart", [1u64])
+    let part = <em>of {2u64 + 3} teas</em>
+    return <main>{part}{part}{for i in 0..3 { let k = i * 2; <i>{k}</i> }}<button id="add" onClick={() => cart.push(9)}>{cart.len()}</button></main>
+}
+`,
   'ui/pages/Plain.lynb': `fn twice(n: u64) -> u64 { n * 2 }
 fn Plain() -> Node { let n = state(4); return <main><b>{twice(n)}</b><button onClick={() => n += 1}>+</button></main> }
 `,
@@ -48,6 +62,13 @@ same(p.text('i'), '13', 'a state begins with it');
 p.close();
 for (const at of ['/teas/0', '/teas/x', '/teas/-1', '/teas/99999999999999999999', '/teas']) same((await fetch(s.base + at)).status, 404, `${at} isn't there`, s.log);
 check((await (await fetch(s.base + '/by/ann%20%3Cb%3E/tea')).text()).includes('ann &lt;b&gt;: tea'), 'two values, by their names');
+
+p = await open(s, '/shop');
+same([p.text('#shop b'), p.text('main'), p.errors], ['1 in the cart', 'of 5 teasof 5 teas0241', []], 'a layout around a page, markup in a let', s.log);
+await p.click('#add'); await p.click('#menu');
+same([p.text('#shop b'), p.text('#add'), p.text('#menu')], ['2 in the cart', '2', '-'], 'context: one state for all of the page');
+p.close();
+check((await (await fetch(s.base + '/nothing')).text()).includes('>Nothing here</h1>'), 'NotFound');
 
 p = await open(s, '/plain');
 same([p.text('b'), p.errors], ['8', []], 'an answer of the server in markup', s.log);
@@ -85,4 +106,6 @@ await one('let', '    let t = total(n)\n    return <p>{t}</p>', /Index\.lynb:4.*
 await one('sum', '    return <p>{total(n) + 1}</p>', /Index\.lynb:4.*total\(\.\.\.\) runs on the server/);
 await one('line', '    if n == 2 { return <p>2</p> }\n    Page.title("x")\n    return <p>{n}</p>', /Index\.lynb:5.*only let and return/);
 await one('name', '    let x = 1\n    if n == 2 { return <p>{x}</p> }\n    let x = 2\n    return <p>{x}</p>', /Index\.lynb:6.*name that isn't used above/);
+await one('markup', '    let part = <b>{n}</b>\n    return <p>{part}</p>', /Index\.lynb:4.*Markup in a let is drawn once/);
+await one('context', '    let x = context(n, 1)\n    return <p>{x}</p>', /Index\.lynb:4.*context\(\.\.\.\) takes a name/);
 done('pages');

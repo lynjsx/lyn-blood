@@ -7,7 +7,7 @@ pub fn Out.new() -> Out { Out { text: "", segs: [] } }
 pub fn Out.put(mut o: Out, s: str) { o.text.push(s) }
 pub fn Out.take(mut o: Out, src: str, at: u64, end: u64) { if end > at { o.segs.push((o.text.len(), at, end - at)); o.text.push(src[at..end]) } }
 
-pub struct Shape { js: str, drawn: str, reactive: bool, blocks: bool, server: bool, uses: Vec<(u64, u64)>, called: Vec<u64>, sends: Vec<(str, u64)> }
+pub struct Shape { js: str, drawn: str, reactive: bool, blocks: bool, context: bool, server: bool, uses: Vec<(u64, u64)>, called: Vec<u64>, sends: Vec<(str, u64)> }
 
 fn blood_text(s: str) -> str {
     let o: str = "\""
@@ -758,11 +758,14 @@ pub fn Project.component_code(pr: Project, d: u64, mut o: Out) -> Shape fails { 
             if x.1.server { cx.server = true }
         }
     }
-    if reactive {
-        js = "{${drawn}__lyn.register(${quoted(q.full)},{texts:{${std.text.join(cx.texts, ",")}},attrs:[${std.text.join(cx.attrs, ",")}],events:[${std.text.join(cx.events, ",")}],blocks:{${std.text.join(cx.blocks, ",")}}});}\n"
+    if reactive || cx.contexts.len() > 0 {
+        let shared: str = ""
+        for x in cx.contexts { shared.push(if shared == "" { ",context:{" } else { "," }); shared.push("${quoted(x.0)}:${quoted(x.1)}") }
+        if shared != "" { shared.push("}") }
+        js = "{${drawn}__lyn.register(${quoted(q.full)},{texts:{${std.text.join(cx.texts, ",")}},attrs:[${std.text.join(cx.attrs, ",")}],events:[${std.text.join(cx.events, ",")}],blocks:{${std.text.join(cx.blocks, ",")}}$shared});}\n"
     }
     for s in states { cx.sends.push((cx.vars[s].ty.clone(), cx.vars[s].from)) }
-    Shape { js, drawn: "", reactive, blocks: cx.blocks.len() > 0, server: cx.server, uses: cx.uses.clone(), called: cx.called.clone(), sends: cx.sends.clone() }
+    Shape { js, drawn: "", reactive, blocks: cx.blocks.len() > 0, context: cx.contexts.len() > 0, server: cx.server, uses: cx.uses.clone(), called: cx.called.clone(), sends: cx.sends.clone() }
 }
 
 /// Statements of a component's body, up to its return
@@ -794,7 +797,15 @@ fn Cx.body(mut cx: Cx, pr: Project, body: Node, start: u64, states: Vec<u64>, mu
                 o.put("; _d.state(\"$v\", $v)")
             } }
             if is_state { continue }
-            if has_kind(p, n.b, K.Elem) { fail wrong_at(n, "Markup as the value of a let isn't possible yet: write it where it is shown, or make it a component") }
+            if has_kind(p, n.b, K.Elem) {
+                if n.a != 0 || cx.live(pr, n.b) || cx.acts(pr, n.b) { fail wrong_at(n, "Markup in a let is drawn once, on the server: what depends on state or has a handler is written where it is shown, or is a component") }
+                let r = Raw { t: "" }
+                o.put("_d.keep(); ")
+                cx.show(pr, n.b, mut r, mut o, false, false)?
+                r.flush(mut o)
+                o.put("let ${p.src[n.s..n.e]} = _d.kept()")
+                continue
+            }
         }
         if n.k is .Return || (last && !(n.k is .Let || n.k is .Assign || n.k is .For || n.k is .While)) {
             let m = if n.k is .Return { n.a } else { k }
