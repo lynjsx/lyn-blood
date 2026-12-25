@@ -1,0 +1,9 @@
+build/
+bin/
+node_modules/
+.lyn-cache/
+.blood/
+*.sqlite
+*.sqlite-*
+.env
+.DS_Store
