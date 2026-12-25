@@ -86,7 +86,7 @@ p.close();
 await s.stop();
 
 const one = async (name, body, want) => {
-  const d = app(name, { 'ui/pages/Index.lynb': `fn total() -> u64 { 42 }
+  const d = app(name, { 'ui/pages/Index.lynb': `@auth fn total() -> u64 { 42 }
 fn Total(n: u64) -> Node { <b>{total()} {n}</b> }
 fn Pick(onPick: u64 -> ()) -> Node { <button onClick={() => onPick(1)}>x</button> }
 fn Index() -> Node {

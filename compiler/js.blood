@@ -249,6 +249,7 @@ fn Cx.unless(mut cx: Cx, pr: Project, i: u64) {
 }
 
 fn Cx.at_once(mut cx: Cx, pr: Project, i: u64) -> str fails { Wrong } {
+    { let p = pr.files[cx.file].p; for k in [K.Return, K.Break, K.Continue] { if has_kind(p, i, k) { fail wrong_at(cx.n(pr, i), "In the browser's code, return, break and continue can't stand inside of a value: write the if or match as a statement") } } }
     let was = cx.awaits
     cx.awaits = false
     let s = cx.tail(pr, i, "return ")?
@@ -307,7 +308,11 @@ fn Cx.compute(cx: Cx, op: str, a: str, b: str, t: str, n: Node) -> str fails { W
 
 fn Cx.call(mut cx: Cx, pr: Project, i: u64, n: Node) -> str fails { Wrong } {
     let p = pr.files[cx.file].p
-    if cx.callee(pr, n) is .Some(d) { return cx.ask(pr, n, d)? }
+    if cx.callee(pr, n) is .Some(d) {
+        // as in Lyn PHP: what markup calls runs in the browser if it can; a handler asks the server
+        if !cx.handler && cx.runs_here(pr, d) { return cx.own(pr, n, d)? }
+        return cx.ask(pr, n, d)?
+    }
     let f = p.nodes[n.a]
     if cx.var_of(pr, n.a) is .Some(v) { if is_fn(cx.vars[v].ty) {
         if !cx.handler { fail wrong_at(n, "${cx.vars[v].name} is a handler: it is called in a handler") }
@@ -364,6 +369,58 @@ fn Cx.call(mut cx: Cx, pr: Project, i: u64, n: Node) -> str fails { Wrong } {
         if m.starts_with("to_") { let t = m[3..].clone(); if is_int(t) { return "$$b.to($a,\"$t\")" }; if t == "f64" { return "Number($a)" } }
     }
     fail wrong_at(n, "Lyn can't take .$m() of $of over into the browser's code yet. Compute it in a function of the server, or in a let that doesn't depend on state")
+}
+
+/// Can the browser run this function of the app itself? If nothing in it needs the server and Lyn can take all of it over
+fn Cx.runs_here(mut cx: Cx, pr: Project, d: u64) -> bool {
+    for h in cx.helpers { if h.0 == d { return h.1 != "-" } }
+    let q = pr.decls[d]
+    let at = cx.helpers.len()
+    let can = q.body != 0 && !q.comp && !q.generic && !q.changes && q.marks.len() == 0 && q.needs.len() == 0 && q.fails.len() == 0 && !q.name.contains(".") && q.ret != "()"
+    cx.helpers.push((d, if can { "" } else { "-" }))
+    if !can { return false }
+    let h = Cx.new(pr, d, true)
+    h.helpers = cx.helpers.clone()
+    let made = try h.helper_js(pr)
+    if (move made).ok() is .Some(js) {
+        cx.helpers = h.helpers.clone()
+        cx.helpers[at] = (d, js.clone())
+        return true
+    }
+    cx.helpers[at] = (d, "-")
+    false
+}
+fn Cx.helper_js(mut cx: Cx, pr: Project) -> str fails { Wrong } {
+    let q = pr.decls[cx.decl]
+    cx.depth = 1
+    cx.begin(pr)?
+    let l: Vec<str> = []
+    for i in 0..q.params.len() { cx.vars[i].js = js_name(q.params[i].name); l.push(js_name(q.params[i].name)) }
+    let b = cx.tail(pr, q.body, "return ")?
+    "const ${helper_name(q.full)}=(${std.text.join(l, ",")})=>{$b};\n"
+}
+fn helper_name(full: str) -> str { "F$$${full.replace(".", "$$")}" }
+/// A call of such a function
+fn Cx.own(mut cx: Cx, pr: Project, n: Node, d: u64) -> str fails { Wrong } {
+    let p = pr.files[cx.file].p
+    let f = pr.decls[d]
+    let l: Vec<str> = []
+    for q in f.params { let _ = q; l.push("") }
+    for j in 0..n.n {
+        let k = p.nodes[p.kids[n.list + j]]
+        let at = j
+        let v = p.kids[n.list + j]
+        if k.k is .Label { at = 99; v = k.a; for q in 0..f.params.len() { if f.params[q].name == p.src[k.s..k.e] { at = q } } }
+        if at >= l.len() { fail wrong_at(k, "${f.name} doesn't take this value") }
+        l[at] = cx.js(pr, v)?
+    }
+    for q in 0..l.len() {
+        if l[q] != "" { continue }
+        if f.params[q].first == 0 { fail wrong_at(n, "${f.name} needs a value for ${f.params[q].name}") }
+        let c = Cx.new(pr, d, true)
+        l[q] = c.js(pr, f.params[q].first)?
+    }
+    "${helper_name(f.full)}(${std.text.join(l, ",")})"
 }
 
 /// A function of the app: the browser asks the server for it

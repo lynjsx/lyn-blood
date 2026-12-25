@@ -33,6 +33,7 @@ pub struct Decl {
     fields: Vec<Field>
     kinds: Vec<Kind>
     generic: bool
+    changes: bool        // a parameter is mut: what is given to it changes
     comp: bool
     doc: str
     // worked out later
@@ -182,7 +183,7 @@ fn doc_above(src: str, at: u64) -> str {
 }
 
 pub fn empty_decl(k: D, file: u64, at: u64) -> Decl {
-    Decl { k, name: "", full: "", file, at, end: at, name_at: at, marks: [], params: [], params_at: 0, params_end: 0, ret: "()", ret_at: 0, ret_end: 0, needs: [], needs_at: 0, fails: [], fails_at: 0, head_end: 0, body: 0, fields: [], kinds: [], generic: false, comp: false, doc: "", used: false, callers: [], wants: [], risks: [] }
+    Decl { k, name: "", full: "", file, at, end: at, name_at: at, marks: [], params: [], params_at: 0, params_end: 0, ret: "()", ret_at: 0, ret_end: 0, needs: [], needs_at: 0, fails: [], fails_at: 0, head_end: 0, body: 0, fields: [], kinds: [], generic: false, changes: false, comp: false, doc: "", used: false, callers: [], wants: [], risks: [] }
 }
 
 fn Parser.mark(mut p: Parser) -> Mark fails { Wrong } {
@@ -228,7 +229,7 @@ fn Parser.function(mut p: Parser, file: u64, ns: str, at: u64) -> Decl fails { W
     p.want("(", " after the name of a function")?
     d.params_at = p.last
     while !p.on(")") {
-        if p.on("mut") || p.on("move") || p.on("view") || p.on("@") { if p.on("@") { p.next()? }; p.next()?; continue }
+        if p.on("mut") || p.on("move") || p.on("view") || p.on("@") { if p.on("mut") { d.changes = true }; if p.on("@") { p.next()? }; p.next()?; continue }
         if !(p.t.k is .Name) { fail p.wrong("The name of a parameter is expected here") }
         let s = p.t
         p.next()?

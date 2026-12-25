@@ -12,9 +12,15 @@ const dir = app('pages', {
   'ui/pages/by/[name]/[kind].lynb': `fn Kind(kind: str, name: str) -> Node { <p>{name}: {kind}</p> }
 `,
   'ui/pages/Search.lynb': `struct Row { id: u64, name: str, price: f64 }
-fn found(q: str, n: u64) -> Vec<Row> { if q == "none" { return [] }; [Row { id: n, name: "$q $n", price: 1.5 }, Row { id: n + 1, name: "<$q>", price: 2.0 }] }
+fn found(q: str, n: u64) -> Vec<Row> { let _ = Request.path(); if q == "none" { return [] }; [Row { id: n, name: "$q $n", price: 1.5 }, Row { id: n + 1, name: "<$q>", price: 2.0 }] }
+@rate_limit("1000/60s")
 fn count(q: str) -> u64 { q.len() }
 fn half(n: u64) -> f64 { n.to_f64() / 2.0 }
+fn fib(n: u64) -> u64 { if n < 2 { return n }; fib(n - 1) + fib(n - 2) }
+fn even(n: u64) -> bool { if n == 0 { true } else { odd(n - 1) } }
+fn odd(n: u64) -> bool { if n == 0 { false } else { even(n - 1) } }
+fn total(rows: Vec<u64>, from: u64) -> u64 { let sum = from; for r in rows { if r == 3 { continue }; sum += r }; sum }
+fn kind(n: u64) -> str { let i = 0u64; while i < 9 { if i * i >= n { break }; i += 1 }; match i { 0 | 1 => "small", 2 => "middle", x => "big $x" } }
 fn quiet() -> str { "not for the browser" }
 fn Search(who: str = "you") -> Node {
     let done = state(false)
@@ -32,6 +38,7 @@ fn Search(who: str = "you") -> Node {
             <ol>{for x in list { <li>{half(x)}</li> }}</ol>
             <button id="sort" onClick={() => list.sort()}>sort</button>
             <s>{quiet()}</s>
+            <em>{fib(list.len() + 7)} {if even(list[0]) { "even" } else { "odd" }} {total(list, 100)} {total(list, 1)} {kind(list[1])}</em>
         </main>
     )
 }
@@ -50,7 +57,7 @@ fn Search(who: str = "you") -> Node {
     return <main>{part}{part}{for i in 0..3 { let k = i * 2; <i>{k}</i> }}<button id="add" onClick={() => cart.push(9)}>{cart.len()}</button></main>
 }
 `,
-  'ui/pages/Plain.lynb': `fn twice(n: u64) -> u64 { n * 2 }
+  'ui/pages/Plain.lynb': `fn twice(n: u64) -> u64 { if Request.path() == "" { 0 } else { n * 2 } }
 fn Plain() -> Node { let n = state(4); return <main><b>{twice(n)}</b><button onClick={() => n += 1}>+</button></main> }
 `,
 });
@@ -77,12 +84,14 @@ await p.until(() => p.text('b') === '10', 'the next one is asked for');
 p.close();
 p = await open(s, '/search');
 same([p.text('b'), p.text('i'), p.text('ul'), p.text('ol')], ['a!', '1', '3 a 3 1.54 <a> 2.0', '1.55.01.0'], 'drawn by the server', s.log);
+const sums = p.text('em');
 await p.type('input', 'bc');
 await p.until(() => p.text('ul') === '3 bc 3 1.54 <bc> 2.0' && p.text('i') === '2', 'lists and values that follow what is typed');
 await p.type('input', 'none');
 await p.until(() => p.text('ul') === '' && p.text('i') === '4', 'nothing found');
 await p.click('#sort');
 same(p.text('ol'), '1.01.55.0', 'sorted by number');
+same([sums, p.text('em')], ['55 odd 112 13 big 4', '55 even 112 13 middle'], 'functions that the browser runs itself give what the server gives');
 await p.click('#done');
 same([p.text('#end'), p.all('main').length], ['Thanks, you: none back', 0], 'a return that depends on state');
 await p.click('#back');
@@ -90,10 +99,10 @@ same([p.all('#end').length, p.text('b'), p.errors], [0, 'none!', []], 'and back'
 p.close();
 await s.stop();
 const list = await run(['list', dir]);
-check(/count/.test(list.out) && /found/.test(list.out) && !/quiet/.test(list.out), 'what the browser can call is said by list', list.out);
+check(/count/.test(list.out) && /found/.test(list.out) && !/quiet|fib|half|total/.test(list.out), 'what the browser can call is said by list', list.out);
 
 const one = async (name, body, want) => {
-  const d = app(name, { 'ui/pages/Index.lynb': `fn total(n: u64) -> u64 { n }
+  const d = app(name, { 'ui/pages/Index.lynb': `@auth fn total(n: u64) -> u64 { n }
 fn Index() -> Node {
     let n = state(1)
 ${body}

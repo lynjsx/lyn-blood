@@ -332,9 +332,10 @@ fn Cx.drawn_child(mut cx: Cx, pr: Project, n: Node) -> str fails { Wrong } {
 fn drawn_name(full: str) -> str { "C$$${full.replace(".", "$$")}" }
 
 /// The form of a component for the browser, which draws it itself: {name, init, render}
-fn Project.drawn(pr: Project, d: u64) -> (str, Cx) fails { Wrong } {
+fn Project.drawn(pr: Project, d: u64, own: Vec<(u64, str)>) -> (str, Cx) fails { Wrong } {
     let q = pr.decls[d]
     let cx = Cx.new(pr, d, true)
+    cx.helpers = own.clone()
     cx.begin(pr)?
     let init: str = "const $$s={};"
     let states = false
@@ -745,7 +746,7 @@ pub fn Project.component_code(pr: Project, d: u64, mut o: Out) -> Shape fails { 
         let u = wait.swap_remove(0) catch { _ => break }
         if done.contains(u.0) { continue }
         done.push(u.0)
-        let r = try pr.drawn(u.0)
+        let r = try pr.drawn(u.0, cx.helpers)
         if r is .Err(e) {
             let f = pr.files[pr.decls[u.0].file]
             fail Wrong { at: u.1, end: u.1 + 1, text: "The browser draws <${pr.decls[u.0].name}> here, because it follows the state, and that doesn't work: ${e.text} (${f.rel}:${line_of(f.p.src, e.at).0})" }
@@ -756,13 +757,16 @@ pub fn Project.component_code(pr: Project, d: u64, mut o: Out) -> Shape fails { 
             for y in x.1.called { cx.called.push(y) }
             for y in x.1.sends { cx.sends.push(y.clone()) }
             if x.1.server { cx.server = true }
+            cx.helpers = x.1.helpers.clone()
         }
     }
     if reactive || cx.contexts.len() > 0 {
         let shared: str = ""
         for x in cx.contexts { shared.push(if shared == "" { ",context:{" } else { "," }); shared.push("${quoted(x.0)}:${quoted(x.1)}") }
         if shared != "" { shared.push("}") }
-        js = "{${drawn}__lyn.register(${quoted(q.full)},{texts:{${std.text.join(cx.texts, ",")}},attrs:[${std.text.join(cx.attrs, ",")}],events:[${std.text.join(cx.events, ",")}],blocks:{${std.text.join(cx.blocks, ",")}}$shared});}\n"
+        let own: str = ""
+        for h in cx.helpers { if h.1 != "-" { own.push(h.1) } }
+        js = "{$own${drawn}__lyn.register(${quoted(q.full)},{texts:{${std.text.join(cx.texts, ",")}},attrs:[${std.text.join(cx.attrs, ",")}],events:[${std.text.join(cx.events, ",")}],blocks:{${std.text.join(cx.blocks, ",")}}$shared});}\n"
     }
     for s in states { cx.sends.push((cx.vars[s].ty.clone(), cx.vars[s].from)) }
     Shape { js, drawn: "", reactive, blocks: cx.blocks.len() > 0, context: cx.contexts.len() > 0, server: cx.server, uses: cx.uses.clone(), called: cx.called.clone(), sends: cx.sends.clone() }
