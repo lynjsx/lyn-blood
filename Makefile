@@ -7,7 +7,7 @@ CFLAGS    := -O2 -std=c11 -Wall -Wextra -Werror=implicit-function-declaration -W
 CFLAGS    += $(shell echo 'int x;' | $(CC) -Werror -Wno-format-truncation -xc -c -o /dev/null - 2>/dev/null && echo -Wno-format-truncation)
 C_OBJS    := $(patsubst server/%.c,build/obj/%.o,$(wildcard server/*.c)) build/obj/lyn_runtime_files.o
 C_HDRS    := $(wildcard server/*.h)
-CARRIED   := $(sort $(shell find runtime/dist runtime/ui runtime/port sdk/lyn sdk/bridge.c -type f ! -name .DS_Store))
+CARRIED   := $(sort $(shell find runtime/dist runtime/ui runtime/port sdk/lyn testing sdk/bridge.c -type f ! -name .DS_Store))
 COMPILER  := $(filter-out %_tests.blood,$(wildcard compiler/*.blood)) compiler/bridge.c
 LIBS      := -lsqlite3 -lm -lpthread $(if $(filter Darwin,$(UNAME_S)),,-ldl)
 

@@ -28,6 +28,8 @@ bool   lyn_blood_register(LynApp *app, char *why, size_t cap);
 
 /* The compiler, in Blood (compiler/) */
 bool   lyn_blood_build(LynApp *app, size_t n, char *hash17, char *lib, size_t cap, size_t *made, LynVal *errors);
+/* lynb test: builds the app with its tests and runs them; only: a part of the name of a test */
+int    lyn_blood_test(const char *dir, const char *only);
 /* A place in the Blood that was made of a source file -> the place in that file. file: at least 4096 bytes */
 bool   lyn_blood_place(const char *made_file, int line, int column, char *file, size_t cap, int *line_out);
 

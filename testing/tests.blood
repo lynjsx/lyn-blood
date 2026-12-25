@@ -1,0 +1,38 @@
+/// In tests an app has these services: a database in memory with the migrations of the app, made anew for each test, and
+/// sessions, accounts, mail and files that are only remembered. `lynb test` builds them in; a running app hasn't got them.
+namespace lyn
+
+pub extern service Lite {
+    fn begin() = "lynt_begin"
+    fn ask(what: u32, text: [u8]) -> u64 = "lynt_ask"
+    fn answer(mut into: [u8]) = "lynt_answer"
+}
+priv fn tried(what: u32, args: str) -> Result<str, str> needs { Lite } {
+    let r = Lite.ask(what, std.bytes.of_str("[$args]"))
+    let failed = r >= 9223372036854775808
+    let n = if failed { r - 9223372036854775808 } else { r }
+    let b: Vec<u8> = Vec.filled(n, 0)
+    if n > 0 { Lite.answer(mut b) }
+    let s = std.text.from_utf8(b) ?? ""
+    if failed { .Err(s) } else { .Ok(s) }
+}
+priv fn tried_or_stop(what: u32, args: str) -> str needs { Lite } {
+    match tried(what, args) { .Ok(s) => s.clone(), .Err(why) => { assert why == ""; "" } }
+}
+/// The letters that this test has sent so far, each as "to: subject: text"
+pub fn letters() -> Vec<str> needs { Lite } { rows(tried_or_stop(79, "")) catch { _ => [] } }
+
+pub layer Db.Memory: Db needs { Lite } {
+    fn ask(what: u32, args: str) -> str fails { DbError } { match tried(what, args) { .Ok(s) => s.clone(), .Err(e) => fail DbError { text: e.clone() } } }
+    fn halt(at: str, why: str) { let _ = tried(98, one("$at: $why")); assert at == "" }
+}
+pub layer Page.Test: Page needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
+pub layer Request.Test: Request needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
+pub layer Auth.Test: Auth needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
+pub layer Session.Test: Session needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
+pub layer Cache.Test: Cache needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
+pub layer Mail.Test: Mail needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
+pub layer Storage.Test: Storage needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
+pub layer Queue.Test: Queue needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
+pub layer Log.Test: Log needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
+pub layer Env.Test: Env needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }

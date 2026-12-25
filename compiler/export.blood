@@ -160,7 +160,7 @@ fn Project.answer(pr: Project, b: Built) -> str {
         let names = ["components", "functions", "endpoints", "inits", "jobs", "scheduled", "permissions", "permissionUses", "admin"]
         for i in 0..9 { out.push(",\"${names[i]}\":[${std.text.join(lists[i], ",")}]") }
         out.push("},\"js\":${quoted(js)},\"blood\":")
-        for m in b.made { if m.src == f { out.push(quoted(m.text)) } }
+        for m in b.made { if m.src == f && !m.test_ { out.push(quoted(m.text)) } }
         out.push(",\"ok\":${errors == "[]"},\"errors\":$errors}")
     }
     out.push("],\"made\":[")
@@ -168,11 +168,14 @@ fn Project.answer(pr: Project, b: Built) -> str {
         if i > 0 { out.push(",") }
         let m = b.made[i]
         let lyn = m.src < pr.files.len()
-        out.push("{\"name\":${quoted(m.name)},\"text\":${quoted(m.text)},\"src\":${if lyn { quoted(pr.files[m.src].rel) } else { "\"\"" }},\"map\":${if lyn && pr.files[m.src].lyn { quoted(pr.map_of(m)) } else { "\"\"" }}}")
+        out.push("{\"test\":${m.test_},\"name\":${quoted(m.name)},\"text\":${quoted(m.text)},\"src\":${if lyn { quoted(pr.files[m.src].rel) } else { "\"\"" }},\"map\":${if lyn && (m.test_ || pr.files[m.src].lyn || pr.has_tests(m.src)) { quoted(pr.map_of(m)) } else { "\"\"" }}}")
     }
     out.push("]}")
     out
 }
+
+/// (a .blood file without its tests has other lines than before)
+fn Project.has_tests(pr: Project, f: u64) -> bool { for d in pr.decls { if d.file == f && d.k is .Test { return true } }; false }
 
 /// "made line, made column, source line, source column", one line for each piece and for each of its lines
 fn Project.map_of(pr: Project, m: Made) -> str {

@@ -1,7 +1,7 @@
 namespace lynbc
 
 @derive(Copy, Eq)
-pub enum D { Fn, Struct, Enum, Const, Service, Other }
+pub enum D { Fn, Struct, Enum, Const, Service, Other, Test }
 
 /// `@auth("admin", role: "x")` above a function. The arguments are JSON.
 pub struct Mark { name: str, args: Vec<str>, keys: Vec<(str, str)>, at: u64, end: u64 }
@@ -138,10 +138,15 @@ fn Parser.items(mut p: Parser, file: u64, mut ns: str, mut ns_at: u64, mut found
             d.end = p.last
             found.push(move d)
         } else if p.t.k is .Name {
-            // service, layer, trait, impl, test, bundle, type: Blood's own business
+            // service, layer, trait, impl, bundle, type: Blood's own business. A test stands in a file of its own later on
+            let test_ = p.on("test")
             p.next()?
             while !(p.t.k is .End) && !p.on("{") && !p.t.line { p.next()? }
-            if p.on("{") { p.over()? }
+            let open = p.t.at
+            if p.on("{") {
+                p.over()?
+                if test_ { let d = empty_decl(D.Test, file, at); d.full = "$ns.test#$at"; d.head_end = open; d.end = p.last; found.push(move d) }
+            }
         } else { fail p.wrong("${p.src[p.t.at..p.t.end]} isn't expected here: at the top of a file stand fn, struct, enum and their like") }
     }
 }

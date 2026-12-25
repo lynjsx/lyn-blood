@@ -2,7 +2,7 @@
 namespace lynbc
 
 /// A file that is written into the cache; src: which source it is made of (files.len(): none)
-pub struct Made { name: str, text: str, src: u64, segs: Vec<(u64, u64, u64)> }
+pub struct Made { test_: bool, name: str, text: str, src: u64, segs: Vec<(u64, u64, u64)> }
 
 const LYN_MARKS: [str; 15] = ["auth", "permission", "rate_limit", "route", "service", "admin", "job", "schedule", "boot", "role", "public", "middleware", "gate", "migration", "page"]
 /// Names of Lyn that are services: a function that uses one needs it
@@ -53,7 +53,7 @@ fn service_of(w: str) -> str { if w.contains(".") || !has(OURS, w) { w.clone() }
 pub fn Project.infer(mut pr: Project) {
     let calls: Vec<Vec<u64>> = []
     for i in 0..pr.decls.len() {
-        if !(pr.decls[i].k is .Fn) || !pr.files[pr.decls[i].file].lyn {
+        if !(pr.decls[i].k is .Test) && (!(pr.decls[i].k is .Fn) || !pr.files[pr.decls[i].file].lyn) {
             calls.push([])
             let w: Vec<str> = []
             for x in pr.decls[i].needs { w.push(service_of(x)) }
@@ -71,6 +71,46 @@ pub fn Project.infer(mut pr: Project) {
         more = false
         for i in 0..pr.decls.len() { for k in calls[i] { let l = pr.decls[k].wants.clone(); for w in l { if !has(pr.decls[i].wants, w) { pr.decls[i].wants.push(w.clone()); more = true } } } }
     }
+}
+
+/// The names of Lyn in a body, each with its folder, and what is said about the calls of the database
+fn Project.names(pr: Project, file: u64, at: u64, end: u64, mut l: Vec<(u64, u64, str)>) {
+    let src = pr.files[file].p.src
+    let ns = pr.files[file].ns
+    let i = at
+    while i < end {
+        let t = next_token(src, i) catch { _ => break }
+        if t.end <= i || t.k is .End { break }
+        i = t.end
+        if t.k is .Name && (t.at == 0 || src.byte(t.at - 1) != '.') {
+            let w = src[t.at..t.end].clone()
+            if has(OURS, w) && pr.find("$ns.$w") is .None { l.push((t.at, t.at, "lyn.")); if w == "Db" { pr.db_call(file, t.at, end, mut l) } }
+        }
+    }
+}
+
+/// test "..." { .. }: every service of Lyn that it reaches is there, made for tests
+fn Project.test_code(pr: Project, d: u64, mut o: Out) {
+    let q = pr.decls[d]
+    let p = pr.files[q.file].p
+    let l: Vec<(u64, u64, str)> = []
+    if pr.files[q.file].lyn { pr.names(q.file, q.head_end, q.end, mut l) }
+    let body = p.src[q.head_end..q.end]
+    let layers: Vec<str> = []
+    for w in q.wants {
+        if w == "lyn.Web" { layers.push("lyn.Web.Test"); continue }
+        if !w.starts_with("lyn.") || w == "lyn.Lite" { continue }
+        let short = w[4..].clone()
+        if body.contains("$short.Memory") || body.contains("$short.Test") { continue } // the test says it itself
+        layers.push(if short == "Db" { "lyn.Db.Memory" } else { "$w.Test" })
+    }
+    l.push((q.head_end + 1, q.head_end + 1, " provide { lyn.Lite } { lyn.Lite.begin(); ${if layers.len() > 0 { "provide { ${std.text.join(layers, ", ")} } {" } else { "{" }}"))
+    l.push((q.end - 1, q.end - 1, " } } "))
+    l = sorted(l)
+    let from = q.at
+    for c in l { if c.0 < from { continue }; o.take(p.src, from, c.0); o.put(c.2); from = c.1 }
+    o.take(p.src, from, q.end)
+    o.put("\n")
 }
 
 fn Project.function_code(pr: Project, d: u64, mut o: Out) fails { Wrong } {
@@ -95,18 +135,7 @@ fn Project.function_code(pr: Project, d: u64, mut o: Out) fails { Wrong } {
     }
     if q.needs_at != 0 { let e = q.needs_at; while byte_at(p.src, e) != '}' { e += 1 }; ours_in(pr, ns, p.src, q.needs_at, e, mut l) }
     if q.fails_at != 0 { let e = q.fails_at; while byte_at(p.src, e) != '}' { e += 1 }; ours_in(pr, ns, p.src, q.fails_at, e, mut l) }
-    if !q.comp {
-        let i = q.head_end
-        while i < q.end {
-            let t = next_token(p.src, i) catch { _ => break }
-            if t.end <= i || t.k is .End { break }
-            i = t.end
-            if t.k is .Name && (t.at == 0 || p.src.byte(t.at - 1) != '.') {
-                let w = p.src[t.at..t.end].clone()
-                if has(OURS, w) && pr.find("$ns.$w") is .None { l.push((t.at, t.at, "lyn.")); if w == "Db" { pr.db_call(q.file, t.at, q.end, mut l) } }
-            }
-        }
-    }
+    if !q.comp { pr.names(q.file, q.head_end, q.end, mut l) }
     l = sorted(l)
     let from = q.at
     let stop = if q.comp { q.head_end + 1 } else { q.end }
@@ -238,8 +267,12 @@ pub fn Project.build(mut pr: Project) -> Built {
     let w = Wires { done: [], out: Map.new(), pains: [] }
     pr.infer()
     let outs: Vec<Out> = []
+    let tests: Vec<Out> = []
     for f in 0..pr.files.len() {
         let o = Out.new()
+        let t = Out.new()
+        for d in 0..pr.decls.len() { if pr.decls[d].file == f && pr.decls[d].k is .Test { pr.test_code(d, mut t) } }
+        tests.push(t)
         if pr.files[f].lyn {
             let from: u64 = 0
             if pr.files[f].ns_at == 0 { o.put("namespace ${pr.files[f].ns}\n") }
@@ -247,6 +280,7 @@ pub fn Project.build(mut pr: Project) -> Built {
                 if pr.decls[d].file != f { continue }
                 o.take(pr.files[f].p.src, from, pr.decls[d].at)
                 from = pr.decls[d].end
+                if pr.decls[d].k is .Test { continue }
                 if !(pr.decls[d].k is .Fn) { o.take(pr.files[f].p.src, pr.decls[d].at, pr.decls[d].end); continue }
                 if (try pr.function_code(d, mut o)).err() is .Some(e) { pr.trouble(f, e, "LYN"); continue }
                 if !pr.decls[d].comp { continue }
@@ -260,7 +294,11 @@ pub fn Project.build(mut pr: Project) -> Built {
                 o.put(" }")
             }
             o.take(pr.files[f].p.src, from, pr.files[f].p.src.len())
-        } else { o.take(pr.files[f].p.src, 0, pr.files[f].p.src.len()) }
+        } else {
+            let from: u64 = 0
+            for d in pr.decls { if d.file == f && d.k is .Test { o.take(pr.files[f].p.src, from, d.at); from = d.end } }
+            o.take(pr.files[f].p.src, from, pr.files[f].p.src.len())
+        }
         outs.push(o.clone())
     }
     // rows of the database become structs
@@ -271,10 +309,18 @@ pub fn Project.build(mut pr: Project) -> Built {
     for x in w.pains { pr.trouble(x.0, x.1, "LYN") }
     for f in 0..pr.files.len() {
         let name: str = pr.files[f].rel.replace("/", "__").replace(".lynb", ".blood").replace(".lblood", ".blood").clone()
-        b.made.push(Made { name: "app__$name", text: outs[f].text.clone(), src: f, segs: outs[f].segs.clone() })
+        b.made.push(Made { name: "app__$name", text: outs[f].text.clone(), src: f, segs: outs[f].segs.clone(), test_: false })
+        if tests[f].text != "" {
+            let t = Out.new()
+            t.put("namespace ${pr.files[f].ns}\n")
+            let gap = t.text.len()
+            for g in tests[f].segs { t.segs.push((g.0 + gap, g.1, g.2)) }
+            t.text.push(tests[f].text)
+            b.made.push(Made { name: "test__$name", text: t.text.clone(), src: f, segs: t.segs.clone(), test_: true })
+        }
     }
-    w.out.for_each { ns, text => b.made.push(Made { name: "wire__${ns.replace(".", "__")}.blood", text: "namespace $ns\n$text", src: pr.files.len(), segs: [] }) }
-    b.made.push(Made { name: "main.blood", text: main, src: pr.files.len(), segs: [] })
+    w.out.for_each { ns, text => b.made.push(Made { name: "wire__${ns.replace(".", "__")}.blood", text: "namespace $ns\n$text", src: pr.files.len(), segs: [], test_: false }) }
+    b.made.push(Made { name: "main.blood", text: main, src: pr.files.len(), segs: [], test_: false })
     b
 }
 

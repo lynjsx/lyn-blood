@@ -13,6 +13,7 @@
 #include "lyn_test.h"
 #include "lyn_activity.h"
 
+#include "lyn_blood.h"
 #include <limits.h>
 #include <signal.h>
 #include <stdio.h>
@@ -25,6 +26,7 @@ typedef struct { const char *name, *args, *opts; int most; const char *what; } C
 static const Command COMMANDS[] = {
     {"serve", "[dir] [--port N] [--host A] [--split]", "--port= --host= --split --replicas= --service=", 1, "the server; changed files are on the page at once. --split: a process for each @service"},
     {"check", "[dir]", "", 1, "compiles everything and names every mistake"},
+    {"test", "[dir] [--only=NAME]", "--only=", 1, "runs the test blocks of the app, each with a database of its own in memory"},
     {"build", "[dir] [--out DIR]", "--out=", 1, "makes a folder (dist) that runs on a server without Blood and without the source"},
     {"clear", "[dir]", "", 1, "deletes the cache folder (.lyn-cache), or what Lyn made in another one"},
     {"list", "[dir] [--json]", "--json", 1, "pages, endpoints and functions of an app"},
@@ -439,7 +441,7 @@ int lynb_main(int argc, char **argv) {
     if (strcmp(cmd, "queue:work") == 0) return lyn_queue_work(dir, flag(a, "--once"));
     if (strcmp(cmd, "schedule:run") == 0) return lyn_schedule_run_due(dir);
     if (strcmp(cmd, "schedule:work") == 0) return lyn_schedule_work(dir);
-    if (strcmp(cmd, "test") == 0) return lyn_test_run(dir, value_of(a, "--only"));
+    if (strcmp(cmd, "test") == 0) return lyn_blood_test(dir, value_of(a, "--only"));
     if (strcmp(cmd, "build") == 0) return build(a);
     if (strcmp(cmd, "check") == 0) {
         LynVal *errors = NULL;
