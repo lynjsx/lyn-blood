@@ -7,3 +7,6 @@ The server is the one of Lyn C (`FROM` says which commit), in the form that Lyn 
 - `lyn_eval.c`: whole numbers beyond 2^53 come as their digits.
 - `lyn_port.c`, `lyn_lang.h`: names and words of this port.
 - `lyn_devtools.c`, `runtime/port/admin-docs.json`: what Lyn Studio and Lyn Admin say of Blood. The parts of Studio that write code (the component kit, pages made from a table) aren't offered.
+- `lyn_lsp.c`: the language server, `lynb lsp`.
+- `lyn_project.c`: the page of a file is the component that has its name (`the_page`).
+- Connections that stay open, statements that stay prepared and a clean connection of the database for each request (`lyn_server.c`, `lyn_remote.c`, `lyn_ready.c`, `lyn_cached.c`) came from Lyn Odin on 26 December 2026.

@@ -68,7 +68,7 @@ static LynVal *cast(const LynModel *m, const char *column, const LynVal *v) {
     if (strcmp(to, "bool") == 0) return lyn_bool(v->type == LYN_STR ? lyn_to_int(v) != 0 || strcmp(lyn_as_str(v, ""), "true") == 0 || strcmp(lyn_as_str(v, ""), "on") == 0 || strcmp(lyn_as_str(v, ""), "t") == 0 : lyn_is_truthy(v));
     if (strcmp(to, "int") == 0) return lyn_int(lyn_to_int(v));
     if (strcmp(to, "float") == 0) return lyn_double(lyn_to_double(v));
-    if (strcmp(to, "json") == 0 && v->type == LYN_STR) { LynVal *j = lyn_json_parse(lyn_as_str(v, ""), NULL, 0); return j ? j : lyn_clone(v); }
+    if (strcmp(to, "json") == 0 && v->type == LYN_STR) { LynVal *j = lyn_json_own(lyn_as_str(v, ""), NULL, 0); return j ? j : lyn_clone(v); }
     if (strcmp(to, "json") != 0) fprintf(stderr, "[lyn] model of %s: \"%s\" isn't a cast. There are bool, int, float and json\n", m->table, to);
     return lyn_clone(v);
 }

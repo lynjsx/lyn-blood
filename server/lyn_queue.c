@@ -134,6 +134,9 @@ int64_t lyn_queue_add(LynQueue *q, const LynJob *job) {
     if (!q || !job_type || !*job_type) return -1;
     if (!backoff_ok(backoff)) { fprintf(stderr, "[lyn] The job %s: " LYN_SAY_BACKOFF " isn't a list of seconds such as \"10,60,300\", so it isn't queued\n", job_type, backoff); return -1; }
     const LynVal *payload = job->data;
+    char what[200];
+    snprintf(what, sizeof(what), "What the job %.120s gets", job_type);
+    if (!lyn_json_keeps(payload, what)) return -1;
     int priority = job->priority, delay_sec = job->delay, max_attempts = job->tries;
     const char *key = unique_key && *unique_key ? unique_key : NULL;
     int64_t now = now_s(), avail = now + (delay_sec > 0 ? delay_sec : 0), id = -1;
@@ -211,12 +214,12 @@ static void normalize_job_row(LynVal *j) {
     if (!j || j->type != LYN_OBJ) return;
     LynVal *pl = lyn_obj_get(j, "payload");
     if (pl && pl->type == LYN_STR && pl->u.s.ptr && (pl->u.s.ptr[0] == '{' || pl->u.s.ptr[0] == '[')) {
-        LynVal *parsed = lyn_json_parse(pl->u.s.ptr, NULL, 0);
+        LynVal *parsed = lyn_json_own(pl->u.s.ptr, NULL, 0);
         if (parsed) lyn_obj_set(j, "payload", parsed);
     }
     LynVal *res = lyn_obj_get(j, "result");
     if (res && res->type == LYN_STR && res->u.s.ptr && (res->u.s.ptr[0] == '{' || res->u.s.ptr[0] == '[')) {
-        LynVal *parsed = lyn_json_parse(res->u.s.ptr, NULL, 0);
+        LynVal *parsed = lyn_json_own(res->u.s.ptr, NULL, 0);
         if (parsed) lyn_obj_set(j, "result", parsed);
     }
     if (!lyn_obj_has(j, "message") && lyn_obj_has(j, "progress_msg")) {
@@ -313,7 +316,7 @@ claimed:
     free(lease);
     if (job) { /* its function gets what was queued, or doesn't run: never half of it, nor nothing */
         const LynVal *pl = lyn_obj_get(job, "payload");
-        LynVal *all = pl && pl->type == LYN_STR && strlen(pl->u.s.ptr) == pl->u.s.len ? lyn_json_parse(pl->u.s.ptr, NULL, 0) : NULL;
+        LynVal *all = pl && pl->type == LYN_STR && strlen(pl->u.s.ptr) == pl->u.s.len ? lyn_json_own(pl->u.s.ptr, NULL, 0) : NULL;
         if (all) lyn_obj_set(job, "payload", all); else lyn_obj_set_bool(job, "unreadable", true);
     }
     normalize_job_row(job);

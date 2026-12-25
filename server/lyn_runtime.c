@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "lyn_runtime.h"
+#include "lyn_cached.h"
 #include "lyn_mail.h"
 #include "lyn_core.h"
 #include "lyn_crypto.h"
@@ -242,6 +243,13 @@ LynVal *db_query(const char *sql, const LynVal *params) {
 LynVal *db_query_one(const char *sql, const LynVal *params) {
     if (!g_cur_rc || !g_cur_rc->app || !g_cur_rc->app->db) return NULL;
     return lyn_p(lyn_db_query_one(g_cur_rc->app->db, sql, params));
+}
+LynVal *db_query_cached(int seconds, const char *sql, const LynVal *params) {
+    if (!g_cur_rc || !g_cur_rc->app || !g_cur_rc->app->db) return lyn_p(lyn_arr());
+    return lyn_p(lyn_db_query_cached(g_cur_rc->app->db, seconds, sql, params));
+}
+LynVal *db_query_one_cached(int seconds, const char *sql, const LynVal *params) {
+    return lyn_arr_get(db_query_cached(seconds, sql, params), 0);
 }
 int64_t db_exec(const char *sql, const LynVal *params) {
     if (!g_cur_rc || !g_cur_rc->app || !g_cur_rc->app->db) return -1;

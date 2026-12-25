@@ -1,6 +1,7 @@
 /* The query builder. Each part becomes SQL when it is added: names are checked and quoted there, values go to the bindings */
 #define _POSIX_C_SOURCE 200809L
 #include "lyn_query.h"
+#include "lyn_cached.h"
 #include "lyn_runtime.h"
 #include "lyn_names.h"
 #include "lyn_ascii.h"
@@ -27,6 +28,7 @@ struct LynQuery {
     bool    distinct, first; /* first: no condition since the last "(" */
     int     open, lock;      /* brackets; 1 for update, 2 shared */
     int64_t limit, offset;   /* -1: none */
+    int     seconds;         /* its answer is kept so long */
     const void *model;       /* lyn_model.c */
     const char *id, *soft;
     int     trashed;
@@ -334,6 +336,7 @@ LynQuery *q_limit(LynQuery *q, int64_t n) { if (n < 0) lyn_q_fail(q, "a limit ca
 LynQuery *q_offset(LynQuery *q, int64_t n) { if (n < 0) lyn_q_fail(q, "an offset can't be below 0"); q->offset = n; return q; }
 LynQuery *q_lock_for_update(LynQuery *q) { q->lock = 1; return q; }
 LynQuery *q_shared_lock(LynQuery *q) { q->lock = 2; return q; }
+LynQuery *q_cached(LynQuery *q, int seconds) { if (seconds < 0) lyn_q_fail(q, "an answer can't be kept for less than 0 seconds"); q->seconds = seconds; return q; }
 
 /* ---------------- Reading ---------------- */
 
@@ -379,7 +382,7 @@ static LynVal *read_rows(LynQuery *q, const char *columns_) {
     LynBuf b;
     lynbuf_init(&b);
     select_sql(q, columns_, true, &b);
-    LynVal *rows = lyn_db_query(q->db, b.data, q->binds);
+    LynVal *rows = lyn_db_query_cached(q->db, q->lock ? 0 : q->seconds, b.data, q->binds);
     lynbuf_free(&b);
     return lyn_p(rows);
 }
@@ -475,7 +478,7 @@ static int64_t count_all(LynQuery *q) {
         select_sql(q, NULL, false, &b);
         lynbuf_puts(&b, ") AS lyn_all");
     } else select_sql(q, "COUNT(*) AS n", false, &b);
-    LynVal *rows = lyn_db_try(q->db, b.data, q->binds);
+    LynVal *rows = lyn_db_try_cached(q->db, q->lock ? 0 : q->seconds, b.data, q->binds);
     lynbuf_free(&b);
     int64_t n = rows ? lyn_to_int(cell(lyn_arr_get(rows, 0))) : -1;
     lyn_free(rows);

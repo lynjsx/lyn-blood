@@ -74,6 +74,7 @@ static bool say(LynRemote *r, Packet *p) { /* ff, the number, #, five signs, the
     p->at = 1;
     unsigned code = (unsigned)bytes(p, 2);
     if (p->at + 6 <= p->n && p->data[p->at] == '#') p->at += 6;
+    r->code = code;
     return lyn_remote_fail(r, "%.430s (%u)", (const char *)p->data + p->at, code);
 }
 
@@ -158,6 +159,12 @@ static bool whole_password(LynRemote *r, const uint8_t nonce[20]) {
     return send_packet(r, (char *)out, len);
 }
 
+/* "name" is a name and || puts texts together, as in SQLite and PostgreSQL; too long a text is an error; times are UTC */
+static bool settle(LynRemote *r) {
+    LynDone d;
+    return lyn_mysql_run(r, "SET SESSION sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES'), time_zone = '+00:00'", NULL, false, &d);
+}
+
 bool lyn_mysql_sign_in(LynRemote *r) {
     Packet p;
     r->seq = 0;
@@ -221,10 +228,7 @@ bool lyn_mysql_sign_in(LynRemote *r) {
         if (turn == 7) ok = lyn_remote_broken(r, "sign-in");
     }
     memset(word, 0, sizeof(word));
-    if (!ok) return false;
-    /* "name" is a name and || puts texts together, as in SQLite and PostgreSQL; too long a text is an error; times are UTC */
-    LynDone d;
-    return lyn_mysql_run(r, "SET SESSION sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES'), time_zone = '+00:00'", NULL, false, &d);
+    return ok && settle(r);
 }
 
 void lyn_mysql_bye(LynRemote *r) { r->seq = 0; send_packet(r, "\1", 1); }
@@ -358,19 +362,51 @@ static bool command(LynRemote *r, char what, const char *data, size_t n) {
 
 static void le(LynBuf *b, uint64_t v, int n) { for (int i = 0; i < n; i++) lynbuf_putc(b, (char)(v >> (8 * i))); }
 
-static bool statement(LynRemote *r, const char *sql, const LynVal *params, bool rows, LynDone *done) {
-    done->changed = 0;
-    if (!params) return command(r, 3, sql, strlen(sql)) && answer(r, false, rows, done);
+/* A statement with values takes two round trips, one to prepare it and one to run it. Those that were used last stay
+ * prepared, and take one. */
+enum { KEPT = 64, LONGEST = 10000 };
+typedef struct LynMysqlOne { char *sql; size_t len; uint32_t id; size_t takes; } One; /* the one used last stands last */
+
+void lyn_mysql_forget(LynRemote *r) {
+    for (size_t i = 0; i < r->keeps; i++) free(r->kept[i].sql);
+    free(r->kept);
+    r->kept = NULL;
+    r->keeps = 0;
+}
+
+static One *kept(LynRemote *r, const char *sql, size_t len) {
+    for (size_t i = r->keeps; i-- > 0;) {
+        if (r->kept[i].len != len || memcmp(r->kept[i].sql, sql, len) != 0) continue;
+        One o = r->kept[i];
+        memmove(r->kept + i, r->kept + i + 1, (r->keeps - i - 1) * sizeof(One));
+        r->kept[r->keeps - 1] = o;
+        return &r->kept[r->keeps - 1];
+    }
+    return NULL;
+}
+
+/* The server forgets it; there is no answer */
+static void drop(LynRemote *r, uint32_t id) {
+    char b[4] = {(char)id, (char)(id >> 8), (char)(id >> 16), (char)(id >> 24)};
+    if (!r->off) command(r, 0x19, b, 4);
+}
+
+static bool prepare(LynRemote *r, const char *sql, uint32_t *id, size_t *takes) {
     Packet p;
     if (!command(r, 0x16, sql, strlen(sql)) || !read_packet(r, &p)) return false;
     if (p.n && p.data[0] == 0xff) { bool no = say(r, &p); free(p.data); return no; }
     p.at = 1;
-    uint32_t id = (uint32_t)bytes(&p, 4);
-    size_t cols = (size_t)bytes(&p, 2), takes = (size_t)bytes(&p, 2);
+    *id = (uint32_t)bytes(&p, 4);
+    size_t cols = (size_t)bytes(&p, 2);
+    *takes = (size_t)bytes(&p, 2);
     bool cut = p.short_;
     free(p.data);
     if (cut) return lyn_remote_broken(r, "a prepared statement");
-    for (size_t i = 0; i < (takes ? takes + 1 : 0) + (cols ? cols + 1 : 0); i++) { if (!read_packet(r, &p)) return false; free(p.data); }
+    for (size_t i = 0; i < (*takes ? *takes + 1 : 0) + (cols ? cols + 1 : 0); i++) { if (!read_packet(r, &p)) return false; free(p.data); }
+    return true;
+}
+
+static bool execute(LynRemote *r, uint32_t id, size_t takes, const LynVal *params, bool rows, LynDone *done) {
     LynBuf b;
     lynbuf_init(&b);
     le(&b, id, 4);
@@ -402,9 +438,35 @@ static bool statement(LynRemote *r, const char *sql, const LynVal *params, bool 
         }
         ok = command(r, 0x17, b.data, b.len) && answer(r, true, rows, done);
     }
-    if (!r->off) command(r, 0x19, b.data, 4); /* the server forgets it; there is no answer */
     lynbuf_free(&b);
     return ok && !r->off;
+}
+
+static bool statement(LynRemote *r, const char *sql, const LynVal *params, bool rows, LynDone *done) {
+    done->changed = 0;
+    if (!params) return command(r, 3, sql, strlen(sql)) && answer(r, false, rows, done);
+    size_t len = strlen(sql), takes = 0;
+    uint32_t id = 0;
+    One *o = kept(r, sql, len);
+    if (o) {
+        r->code = 0;
+        if (execute(r, o->id, o->takes, params, rows, done)) return true;
+        if (r->off || (r->code != 1243 && r->code != 1615)) return false; /* it isn't there any more, or a table is another one now: nothing ran */
+        drop(r, o->id);
+        free(o->sql);
+        r->keeps--;
+    }
+    if (!prepare(r, sql, &id, &takes)) return false;
+    bool ok = execute(r, id, takes, params, rows, done);
+    if (!ok || len > LONGEST) { drop(r, id); return ok; }
+    if (!r->kept) r->kept = (One *)calloc(KEPT, sizeof(One));
+    if (r->keeps == KEPT) {
+        drop(r, r->kept[0].id);
+        free(r->kept[0].sql);
+        memmove(r->kept, r->kept + 1, --r->keeps * sizeof(One));
+    }
+    r->kept[r->keeps++] = (One){lyn_strndup(sql, len), len, id, takes};
+    return true;
 }
 
 /* An error doesn't say whether its transaction is still there: a deadlock ends all of it, a name that is there twice doesn't.
@@ -417,4 +479,14 @@ bool lyn_mysql_run(LynRemote *r, const char *sql, const LynVal *params, bool row
     if (!r->open) r->lost = true;
     free(p.data);
     return false;
+}
+
+bool lyn_mysql_reset(LynRemote *r) {
+    Packet p;
+    LynDone d;
+    lyn_mysql_forget(r); /* the server does, too */
+    if (!command(r, 0x1f, "", 0) || !read_packet(r, &p)) return false;
+    bool ok = p.n && p.data[0] == 0;
+    free(p.data);
+    return ok && lyn_mysql_run(r, "SET NAMES utf8mb4 COLLATE utf8mb4_general_ci", NULL, false, &d) && settle(r);
 }

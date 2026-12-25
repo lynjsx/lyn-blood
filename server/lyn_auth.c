@@ -267,7 +267,7 @@ static LynVal *memory_load(const char *key, int64_t now) {
         if (!memory[i].data || strcmp(memory[i].key, key)) continue;
         if (memory[i].seen < now - SESSION_IDLE || memory[i].born < now - SESSION_MAX) break;
         memory[i].seen = now;
-        data = lyn_json_parse(memory[i].data, NULL, 0);
+        data = lyn_json_own(memory[i].data, NULL, 0);
     }
     lyn_rt_unlock();
     return data;
@@ -320,7 +320,7 @@ static LynVal *store_load(LynSession *s, const char *sid) {
     if (!row && s->store->last_err[0]) return memory_load(key, now);
     LynVal *data = NULL;
     if (row && lyn_obj_get_int(row, "seen", 0) >= now - SESSION_IDLE && lyn_obj_get_int(row, "born", 0) >= now - SESSION_MAX)
-        data = lyn_json_parse(lyn_obj_get_str(row, "data", ""), NULL, 0);
+        data = lyn_json_own(lyn_obj_get_str(row, "data", ""), NULL, 0);
     if (data && lyn_obj_get_int(row, "seen", 0) < now - 60) {
         p = lyn_arr(); lyn_arr_push(p, lyn_int(now)); lyn_arr_push(p, lyn_str(key));
         lyn_db_exec(s->store, "UPDATE lyn_sessions SET seen = ? WHERE id = ?", p);
@@ -377,6 +377,7 @@ char *lyn_session_cookie_header(LynSession *s) {
     int64_t end = lyn_obj_get_int(s->data, "_born", (int64_t)time(NULL)) + SESSION_MAX;
     LynVal *pay_v = s->store ? lyn_obj() : lyn_clone(s->data);
     if (s->store) {
+        if (!lyn_json_keeps(s->data, "The session")) { lyn_free(pay_v); return NULL; }
         store_save(s);
         lyn_obj_set_str(pay_v, "_sid", lyn_obj_get_str(s->data, "_sid", ""));
     }
@@ -494,7 +495,7 @@ static LynVal *revocations(const char *file) {
     struct stat st;
     char *raw = lyn_read_file_alloc(file, NULL);
     if (!raw) return stat(file, &st) != 0 && errno == ENOENT ? lyn_obj() : NULL;
-    LynVal *map = lyn_json_parse(raw, NULL, 0);
+    LynVal *map = lyn_json_own(raw, NULL, 0);
     free(raw);
     if (map && map->type == LYN_OBJ) return map;
     lyn_free(map);

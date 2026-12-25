@@ -42,6 +42,7 @@ LynQuery *q_limit(LynQuery *q, int64_t n);
 LynQuery *q_offset(LynQuery *q, int64_t n);
 LynQuery *q_lock_for_update(LynQuery *q);                        /* in a transaction: others wait for these rows */
 LynQuery *q_shared_lock(LynQuery *q);
+LynQuery *q_cached(LynQuery *q, int seconds);                    /* what it reads is kept so long, or until this process writes to its tables */
 
 /* Reading */
 LynVal *q_get(LynQuery *q);                                      /* a list of rows */

@@ -73,7 +73,7 @@ static bool failed(struct LynShare *s, const char *why) {
 static int64_t own_number(LynLive *l) { int64_t c = lyn_live_latest(l) + 1, now = clock_ms(); return c > now ? c : now; }
 
 static void take(LynLive *l, int64_t id, const char *channel, const char *json, int64_t at) {
-    LynVal *v = lyn_json_parse(json, NULL, 0);
+    LynVal *v = lyn_json_own(json, NULL, 0);
     lyn_live_take(l, id, channel, v, at);
     lyn_free(v);
 }
@@ -124,7 +124,7 @@ static int64_t db_number(struct LynShare *s, int64_t least, const Event *e) {
         lyn_free(p);
     }
     if (ok) ok = lyn_db_commit(db);
-    if (!ok) { char why[512]; snprintf(why, sizeof(why), "%s", db->last_err); lyn_db_end_request(db); failed(s, why); return 0; }
+    if (!ok) { char why[512]; snprintf(why, sizeof(why), "%s", db->last_err); lyn_db_undo(db); failed(s, why); return 0; }
     if (e && ++s->sent % 100 == 0) {
         LynVal *p = lyn_arr();
         lyn_arr_push(p, lyn_int(clock_ms() - KEEP_MS));
@@ -164,7 +164,7 @@ static LynVal *answer(LynConn *c, int deep) {
         case '-': { LynVal *e = lyn_obj(); lyn_obj_set_str(e, "error", line + 1); return e; }
         case '$': {
             if (n < 0) return lyn_null();
-            if (n > 16 * 1024 * 1024) return NULL;
+            if (n > 512 * 1024 * 1024) return NULL; /* no value of Redis is larger */
             char *b = (char *)malloc((size_t)n + 2);
             LynVal *v = lyn_conn_read_all(c, b, (size_t)n + 2) ? lyn_strn(b, (size_t)n) : NULL;
             free(b);
@@ -281,7 +281,8 @@ static bool redis_hear(struct LynShare *s, LynLive *l) {
         if (!m) { redis_deaf(s, "Redis hung up"); return false; }
         s->heard = clock_ms();
         if (lyn_arr_len(m) == 4 && strcmp(lyn_as_str(lyn_arr_get(m, 0), ""), "pmessage") == 0) {
-            LynVal *e = lyn_json_parse(lyn_as_str(lyn_arr_get(m, 3), ""), NULL, 0);
+            const char *text = lyn_as_str(lyn_arr_get(m, 3), "");
+            LynVal *e = lyn_json_parse_ex(text, strlen(text), 0, LYN_JSON_OWN_DEPTH + 1, NULL, 0); /* the payload stands one level down */
             if (e && e->type == LYN_OBJ) lyn_live_take(l, lyn_obj_get_int(e, "id", 0), lyn_obj_get_str(e, "channel", ""), lyn_obj_get(e, "payload"), lyn_obj_get_int(e, "createdAt", 0));
             lyn_free(e);
         }
@@ -477,6 +478,7 @@ static void drop(void *arg) { Ready *r = (Ready *)arg; event_free(r->e); free(r)
 
 void lyn_share_emit(LynLive *l, const char *channel, const LynVal *payload) {
     if (strlen(channel) > 250) { fprintf(stderr, "[lyn] " LYN_SAY_LIVE_EMIT ": the name of a channel takes 250 characters at most\n"); return; }
+    if (!lyn_json_keeps(payload, "A value of " LYN_SAY_LIVE_EMIT)) return;
     Event *e = (Event *)calloc(1, sizeof(Event));
     e->channel = lyn_strdup(channel);
     e->json = payload ? lyn_json_stringify(payload) : lyn_strdup("{}"); /* as in memory */

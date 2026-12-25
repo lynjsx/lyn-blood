@@ -134,6 +134,7 @@ static void hang_up(LynRemote *r) {
     r->c = NULL;
     if (r->open) r->lost = true;
     r->open = r->failed = r->off = false;
+    lyn_mysql_forget(r);
 }
 
 bool lyn_remote_broken(LynRemote *r, const char *what) {
@@ -144,13 +145,29 @@ bool lyn_remote_broken(LynRemote *r, const char *what) {
     return false;
 }
 
+void lyn_remote_setup(LynRemote *r, bool begins) {
+    r->setting_up = begins;
+    while (begins && r->setups) free(r->setup[--r->setups]);
+}
+
 void lyn_remote_free(LynRemote *r) {
     if (!r) return;
     if (r->c) { lyn_conn_limit(r->c, 1000); if (r->kind == LYN_PGSQL) lyn_pg_bye(r); else lyn_mysql_bye(r); }
     hang_up(r);
     if (r->password) memset(r->password, 0, strlen(r->password));
     free(r->host); free(r->user); free(r->password); free(r->name); free(r->ca);
+    lyn_remote_setup(r, true);
+    free(r->setup);
     free(r);
+}
+
+/* What @Init has set for the connection, on a new or a clean one */
+static bool set_up(LynRemote *r) {
+    for (size_t i = 0; i < r->setups; i++) {
+        LynDone d = {0};
+        if (!(r->kind == LYN_PGSQL ? lyn_pg_run(r, r->setup[i], NULL, false, &d) : lyn_mysql_run(r, r->setup[i], NULL, false, &d))) return false;
+    }
+    return true;
 }
 
 static bool connected(LynRemote *r, int ms) {
@@ -169,12 +186,18 @@ static bool connected(LynRemote *r, int ms) {
     if (r->tls < 0) r->tls = lyn_conn_is_near(r->c) ? 0 : 1; /* a password doesn't cross the internet for all to see */
     bool ok = r->kind == LYN_PGSQL ? lyn_pg_sign_in(r) : lyn_mysql_sign_in(r);
     r->tls = asked;
+    if (ok) ok = set_up(r);
     if (!ok) { snprintf(why, sizeof(why), "%.390s", r->why); hang_up(r); r->again = now + 2; return lyn_remote_fail(r, "%s", why); }
     r->again = 0;
     return true;
 }
 
 /* ---------------- Reading SQL ---------------- */
+
+static bool word_is(const char *sql, const char *word) {
+    size_t n = strlen(word);
+    return lyn_strncasecmp(sql, word, n) == 0 && !isalnum((unsigned char)sql[n]) && sql[n] != '_';
+}
 
 /* Behind a text, a quoted name or a comment that begins at p; p itself when none does */
 static const char *past(LynDbKind kind, const char *sql, const char *p) {
@@ -249,6 +272,130 @@ static const char *next_statement(LynDbKind kind, const char *p) {
 
 bool lyn_sql_is_more(LynDbKind kind, const char *sql) { return *next_statement(kind, statement_end(kind, sql)) != '\0'; }
 
+int lyn_sql_stays(LynDbKind kind, const char *sql) {
+    enum { NAMES = 7 };
+    static const char *const FIRST[][NAMES + 1] = { /* a statement that begins with it */
+        [LYN_SQLITE] = {"PRAGMA", "ATTACH", "DETACH", NULL},
+        [LYN_PGSQL] = {"SET", "PREPARE", "LISTEN", "LOAD", "DO", "CALL", "RESET", NULL},
+        [LYN_MYSQL] = {"SET", "PREPARE", "HANDLER", "LOCK", "DO", "CALL", NULL}};
+    static const char *const ANY[] = {"HOLD", "set_config", "pg_advisory_lock", "pg_advisory_lock_shared", "pg_try_advisory_lock", "pg_try_advisory_lock_shared", "GET_LOCK", NULL};
+    bool start = true, makes = false;
+    char last[32] = "";
+    int stays = 0;
+    for (const char *p = sql; *p;) {
+        const char *q = past(kind, sql, p);
+        if (q != p) {
+            if (kind == LYN_MYSQL && *p == '/' && (p[2] == '!' || (p[2] == 'M' && p[3] == '!'))) stays = 1; /* no comment for MySQL */
+            p = q;
+            continue;
+        }
+        if (*p == ';') { start = true; makes = false; p++; continue; }
+        if (*p == '@' && kind == LYN_MYSQL) { if (p[1] == '@') p++; else stays = 1; p++; continue; }
+        if (!isalpha((unsigned char)*p) && *p != '_') { p++; continue; }
+        char word[32];
+        size_t n = 0;
+        for (; isalnum((unsigned char)*p) || *p == '_'; p++) if (n + 1 < sizeof(word)) word[n++] = *p;
+        word[n] = '\0';
+        if (start) {
+            makes = lyn_strcasecmp(word, "CREATE") == 0 || lyn_strcasecmp(word, "ALTER") == 0;
+            const char *next = p + strspn(p, " \t\r\n");
+            bool ends = kind == LYN_PGSQL && lyn_strcasecmp(word, "SET") == 0 && (word_is(next, "LOCAL") || word_is(next, "TRANSACTION") || word_is(next, "CONSTRAINTS")); /* with its transaction */
+            for (int i = 0; FIRST[kind][i] && !ends; i++) if (lyn_strcasecmp(word, FIRST[kind][i]) == 0) stays = 1;
+            if (kind == LYN_MYSQL && lyn_strcasecmp(word, "USE") == 0) return 2;
+        }
+        if ((lyn_strcasecmp(word, "TEMP") == 0 || lyn_strcasecmp(word, "TEMPORARY") == 0) && (makes || lyn_strcasecmp(last, "INTO") == 0)) stays = 1;
+        for (int i = 0; ANY[i] && kind != LYN_SQLITE; i++) if (lyn_strcasecmp(word, ANY[i]) == 0) stays = 1;
+        memcpy(last, word, sizeof(last));
+        start = false;
+    }
+    return stays;
+}
+
+static bool one_of(const char *sql, const char *const *words) {
+    for (int i = 0; words[i]; i++) if (word_is(sql, words[i])) return true;
+    return false;
+}
+
+static const char *const READS[] = {"SELECT", "WITH", "VALUES", "TABLE", NULL};
+
+static const char *first_word_of(LynDbKind kind, const char *sql) {
+    const char *p = next_statement(kind, sql);
+    while (*p == '(') p = next_statement(kind, p + 1);
+    return p;
+}
+
+int lyn_sql_writes(LynDbKind kind, const char *sql) {
+    static const char *const ROWS[] = {"INSERT", "REPLACE", "UPDATE", "DELETE", NULL}, *const INSIDE[] = {"INSERT", "UPDATE", "DELETE", "MERGE", NULL},
+        *const NOTHING[] = {"EXPLAIN", "BEGIN", "START", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE", "SHOW", "DESCRIBE", "DESC", "PRAGMA", "SET", "RESET", "ANALYZE", "LISTEN", "UNLISTEN", "NOTIFY",
+                            "LOCK", "UNLOCK", "KILL", "CHECKPOINT", "DISCARD", "DECLARE", "FETCH", "CLOSE", NULL};
+    const char *first = first_word_of(kind, sql);
+    if (lyn_sql_is_more(kind, sql)) return 2;
+    if (one_of(first, ROWS)) return 1;
+    if (!one_of(first, READS)) return !*first || (one_of(first, NOTHING) && !word_is(first, "EXPLAIN")) ? 0 : 2;
+    int writes = 0;
+    for (const char *p = sql; *p;) {
+        const char *q = past(kind, sql, p);
+        if (q != p) { if (*p == '/' && kind == LYN_MYSQL && (p[2] == '!' || p[2] == 'M')) return 2; p = q; continue; }
+        if (!isalpha((unsigned char)*p) && *p != '_') { p++; continue; }
+        if (word_is(p, "INTO")) return 2;
+        if (one_of(p, INSIDE)) writes = 1;
+        while (isalnum((unsigned char)*p) || *p == '_') p++;
+    }
+    return writes;
+}
+
+bool lyn_sql_is_read(LynDbKind kind, const char *sql) { return one_of(first_word_of(kind, sql), READS) && lyn_sql_writes(kind, sql) == 0; }
+bool lyn_sql_is_rollback(LynDbKind kind, const char *sql) { return word_is(next_statement(kind, sql), "ROLLBACK"); }
+bool lyn_sql_is_commit(LynDbKind kind, const char *sql) {
+    static const char *const WORDS[] = {"COMMIT", "END", "BEGIN", "START", NULL};
+    return one_of(next_statement(kind, sql), WORDS);
+}
+
+char *lyn_sql_low(const char *s) {
+    char *low = lyn_strdup(s);
+    for (char *p = low; *p; p++) *p = (char)tolower((unsigned char)*p);
+    return low;
+}
+
+LynVal *lyn_sql_names(LynDbKind kind, const char *sql, const char **target) {
+    static const char *const BEFORE[] = {"insert", "or", "ignore", "replace", "abort", "fail", "rollback", "into", "update", "delete", "from", "only", "low_priority", "high_priority", "delayed", "quick", NULL},
+        *const NEVER[] = {"select", "from", "where", "order", "by", "and", "or", "in", "as", "on", "join", "not", "null", "into", "insert", "update", "delete", "set", NULL}; /* no table has such a name without quotes */
+    LynVal *all = lyn_obj();
+    LynBuf name;
+    lynbuf_init(&name);
+    if (target) *target = "";
+    /* A statement that writes names its tables before its columns: "UPDATE a SET id = 1" changes a, and nothing that has an id */
+    const char *first = first_word_of(kind, sql);
+    const bool rows = word_is(first, "INSERT") || word_is(first, "REPLACE"), sets = word_is(first, "UPDATE"), ends = target && (rows || sets || word_is(first, "DELETE"));
+    for (const char *p = sql; *p;) {
+        const char *q = past(kind, sql, p), *from = p, *to = q;
+        if (ends && q == p && (rows ? *p == '(' || word_is(p, "VALUES") || word_is(p, "VALUE") || word_is(p, "SELECT") || word_is(p, "DEFAULT") || word_is(p, "SET") || word_is(p, "WITH") : sets ? word_is(p, "SET") : word_is(p, "WHERE") || word_is(p, "RETURNING"))) break;
+        char end = *p == '"' || *p == '`' ? *p : *p == '[' && kind == LYN_SQLITE ? ']' : '\0';
+        if (end) {
+            if (q == p) { for (q = p + 1; *q && *q != end; q++) {} if (*q) q++; } /* past() knows only those of a server */
+            from = p + 1;
+            to = q > from && q[-1] == end ? q - 1 : q;
+        } else if (q != p) { p = q; continue; }
+        else if (isalpha((unsigned char)*p) || *p == '_' || (unsigned char)*p >= 0x80) {
+            while (isalnum((unsigned char)*q) || *q == '_' || *q == '$' || (unsigned char)*q >= 0x80) q++;
+            to = q;
+        } else { p++; continue; }
+        lynbuf_clear(&name);
+        for (; from < to; from++) { lynbuf_putc(&name, (char)tolower((unsigned char)*from)); if (end && *from == end && from + 1 < to) from++; }
+        bool never = false;
+        for (int i = 0; !end && !never && NEVER[i]; i++) never = strcmp(NEVER[i], name.data) == 0;
+        if (never) { p = q; continue; }
+        if (name.len) lyn_obj_set_bool(all, name.data, true);
+        bool before = !end;
+        for (int i = 0; before && BEFORE[i]; i++) if (strcmp(BEFORE[i], name.data) == 0) before = false;
+        if (target && !**target && name.len && (end || before)) *target = all->u.o.entries[all->u.o.len - 1].key;
+        if (all->u.o.len > 300) { lyn_free(all); lynbuf_free(&name); return NULL; }
+        p = q;
+    }
+    lynbuf_free(&name);
+    return all;
+}
+
 /* The ? and :names of a statement become $1, $2 (PostgreSQL) or ?, and list gets their values in that order. ?? is a ? of the
  * statement's own, as PostgreSQL has it for json. */
 static char *numbered(LynDbKind kind, const char *sql, const LynVal *params, LynVal *list) {
@@ -305,11 +452,6 @@ LynVal *lyn_remote_number(const char *s, size_t n) {
 
 /* ---------------- Running ---------------- */
 
-static bool word_is(const char *sql, const char *word) {
-    size_t n = strlen(word);
-    return lyn_strncasecmp(sql, word, n) == 0 && !isalnum((unsigned char)sql[n]) && sql[n] != '_';
-}
-
 /* The server would go on with a statement that nobody waits for any more, and keep its locks, for as long as it takes: another
  * connection asks it to end this one */
 static void end_there(const LynRemote *r) {
@@ -326,6 +468,15 @@ static void end_there(const LynRemote *r) {
         if (other.c && !other.off) { if (r->kind == LYN_PGSQL) lyn_pg_bye(&other); else lyn_mysql_bye(&other); }
     }
     hang_up(&other);
+}
+
+/* The statement may leave something behind, also when it failed half-way. What @Init sets belongs to every connection. */
+static void note(LynRemote *r, const char *sql) {
+    int stays = lyn_sql_stays(r->kind, sql);
+    if (stays > r->stays) r->stays = stays;
+    if (!r->setting_up || r->setups == 64 || !word_is(next_statement(r->kind, sql), "SET") || lyn_sql_is_more(r->kind, sql)) return;
+    r->setup = (char **)realloc(r->setup, (r->setups + 1) * sizeof(char *));
+    r->setup[r->setups++] = lyn_strdup(sql);
 }
 
 /* After each statement: an answer that broke off ends the connection */
@@ -349,6 +500,7 @@ bool lyn_remote_run(LynRemote *r, const char *sql, const LynVal *params, bool ro
     if (r->lost && word_is(first, "COMMIT")) { connected(r, CONNECT_MS); r->lost = false; return false; }
     if (!connected(r, CONNECT_MS)) return false;
     lyn_conn_limit(r->c, r->seconds * 1000);
+    note(r, sql);
     if (!params || (params->type != LYN_ARR && params->type != LYN_OBJ)) return after(r, r->kind == LYN_PGSQL ? lyn_pg_run(r, sql, NULL, rows, done) : lyn_mysql_run(r, sql, NULL, rows, done));
     LynVal *list = lyn_arr();
     char *text = numbered(r->kind, sql, params, list);
@@ -365,6 +517,7 @@ bool lyn_remote_script(LynRemote *r, const char *sql, int64_t *changed) {
     r->why[0] = '\0';
     if (!connected(r, CONNECT_MS)) return false;
     lyn_conn_limit(r->c, SCRIPT_S * 1000);
+    note(r, sql);
     if (r->kind == LYN_PGSQL) return after(r, lyn_pg_script(r, sql, changed));
     for (const char *p = next_statement(r->kind, sql); *p;) {
         const char *e = statement_end(r->kind, p);
@@ -391,6 +544,19 @@ bool lyn_remote_end(LynRemote *r) {
     if (!lyn_remote_run(r, "ROLLBACK", NULL, false, &d)) hang_up(r); /* then the server rolls it back */
     r->open = r->failed = r->lost = false;
     return true;
+}
+
+void lyn_remote_clean(LynRemote *r) {
+    int stays = r->stays;
+    r->stays = 0;
+    r->id = r->changed = 0;
+    if (!stays || !r->c || r->open) return;
+    LynDone d = {0};
+    lyn_conn_limit(r->c, END_MS);
+    bool ok = stays == 1 && (r->kind == LYN_PGSQL ? lyn_pg_run(r, "DISCARD ALL", NULL, false, &d) : lyn_mysql_reset(r)) && set_up(r);
+    if (ok && !r->off) return;
+    if (!r->off) { if (r->kind == LYN_PGSQL) lyn_pg_bye(r); else lyn_mysql_bye(r); } /* the next statement makes a new one */
+    hang_up(r);
 }
 
 /* ---------------- Lyn's own tables ---------------- */

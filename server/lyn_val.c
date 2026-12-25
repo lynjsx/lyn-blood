@@ -969,6 +969,24 @@ LynVal *lyn_json_parse(const char *json, char *err_buf, size_t err_cap) {
     return lyn_json_parse_ex(json, json ? strlen(json) : 0, LYN_JSON_MAX_SIZE, LYN_JSON_MAX_DEPTH, err_buf, err_cap);
 }
 
+LynVal *lyn_json_own(const char *json, char *err_buf, size_t err_cap) {
+    return lyn_json_parse_ex(json, json ? strlen(json) : 0, 0, LYN_JSON_OWN_DEPTH, err_buf, err_cap);
+}
+
+static bool deeper_than(const LynVal *v, int left) {
+    if (left < 0) return true;
+    if (!v) return false;
+    if (v->type == LYN_ARR) { for (size_t i = 0; i < v->u.a.len; i++) if (deeper_than(v->u.a.items[i], left - 1)) return true; }
+    else if (v->type == LYN_OBJ) for (size_t i = 0; i < v->u.o.len; i++) if (deeper_than(v->u.o.entries[i].val, left - 1)) return true;
+    return false;
+}
+
+bool lyn_json_keeps(const LynVal *v, const char *what) {
+    if (!deeper_than(v, LYN_JSON_OWN_DEPTH)) return true;
+    fprintf(stderr, "[lyn] %s is more than %d levels deep, so it isn't kept\n", what, LYN_JSON_OWN_DEPTH);
+    return false;
+}
+
 static void json_write_str(const char *s, size_t len, LynBuf *out, bool html_safe) {
     lynbuf_putc(out, '"');
     for (size_t i = 0; i < len; i++) {

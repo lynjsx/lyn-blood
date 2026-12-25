@@ -92,6 +92,14 @@ LynServed lyn_serve_app(LynReqCtx *rc, uint32_t what, const LynVal *a, LynBuf *o
         case 44: put_text(out, auth_hash(text(a, 0))); break;
         case 45: put_bool(out, auth_verify(text(a, 0), *text(a, 1) ? text(a, 1) : NULL)); break;
         case 46: { char id[40]; snprintf(id, sizeof(id), "%lld", (long long)number(a, 0)); auth_end_sessions(id); break; }
+        case 47: {
+            LynPermissions *perms = rc && rc->app ? rc->app->perms : NULL;
+            if (!perms) break;
+            if (strcmp(text(a, 0), "permission") == 0) lyn_perms_define_perm(perms, text(a, 1), text(a, 2), text(a, 3));
+            else if (strcmp(text(a, 0), "deny") == 0) lyn_perms_deny_role(perms, text(a, 1), text(a, 2));
+            else { lyn_perms_define_role(perms, text(a, 1), ""); lyn_perms_grant_role(perms, text(a, 1), text(a, 2)); }
+            break;
+        }
         case 48: put_bool(out, auth_user() != NULL); break;
         case 50: put(out, session_get(text(a, 0))); break;
         case 51: session_set(text(a, 0), lyn_clone(lyn_arr_get(a, 1))); break;

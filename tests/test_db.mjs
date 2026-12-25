@@ -3,6 +3,7 @@ import { app, serve, ask, open, check, same, done, rpc, run } from './lib.mjs';
 
 const dir = app('db', {
   'database/migrations/001_start.sql': `CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT UNIQUE, password TEXT, role TEXT DEFAULT 'user', name TEXT);
+INSERT INTO users (id, email, role) VALUES (71, 'clerk@example.com', 'clerk'), (72, 'other@example.com', 'user');
 CREATE TABLE tickets (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, price REAL, sold INTEGER NOT NULL DEFAULT 0, note TEXT);
 INSERT INTO tickets (name, price, note) VALUES ('Rock', 12.5, NULL), ('Jazz', 9, 'late');`,
   'ui/pages/Index.lynb': `struct Ticket { id: u64, name: str, price: f64, sold: bool, note: Option<str> }
@@ -101,13 +102,26 @@ fn Login() -> Node {
   'ui/pages/Secret.lynb': `@auth
 fn Secret() -> Node { <p>only for accounts</p> }
 `,
+  'app/office.lynb': `@boot
+fn office() {
+    Auth.permission("orders.pay", "Orders", "Mark an order as paid")
+    Auth.role("clerk", "orders.*")
+    Auth.deny("clerk", "orders.refund")
+}
+@route("GET", "/api/pay") @permission("orders.pay")
+fn pay() -> bool { Auth.can("orders.see") && !Auth.can("orders.refund") }
+@route("GET", "/api/refund") @permission("orders.refund")
+fn refund() -> bool { true }
+@route("GET", "/api/as/{id}") @public
+fn as_other(id: u64) { Auth.login(id) }
+`,
   'ui/pages/Gone.lynb': `fn Gone() -> Node {
     if Request.query("to") != "" { Page.redirect(Request.query("to")) }
     Page.not_found()
     <p>never drawn</p>
 }
 `,
-}, { database: 'database/app.sqlite', auth: { table: 'users' } });
+}, { database: 'database/app.sqlite', auth: { table: 'users' }, sources: ['ui', 'app'] });
 const mig = await run(['migrate', dir]);
 same(mig.code, 0, 'lynb migrate', mig.out);
 const s = await serve(dir);
@@ -171,5 +185,10 @@ const away = await ask(s, '/gone?to=https://example.com/');
 check(!String(away.headers.location || '').includes('example.com'), 'but not to another site', `${away.status} ${away.headers.location}`);
 const l = await run(['list', dir]);
 check(l.out.includes('sign_in') && !l.out.includes('never_called'), 'lynb list says what can be reached', l.out);
+{ // what a role may, said in @boot
+  const as = async id => (await ask(s, `/api/as/${id}`)).cookie, clerk = await as(71), other = await as(72);
+  const at = async (url, cookie) => { const r = await ask(s, url, { cookie }); return [r.status, r.json]; };
+  same([await at('/api/pay', clerk), (await at('/api/refund', clerk))[0], (await at('/api/pay', other))[0], (await at('/api/pay', ''))[0]], [[200, true], 403, 403, 401], '@permission: what the role may, and nobody else');
+}
 await s.stop();
 done('db');

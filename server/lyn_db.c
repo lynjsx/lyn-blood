@@ -1,6 +1,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "lyn_db.h"
 #include "lyn_project.h"
+#include "lyn_cached.h"
+#include "lyn_ready.h"
 #include "lyn_remote.h"
 #include "lyn_schema.h"
 #include "lyn_tx.h"
@@ -136,6 +138,8 @@ void lyn_db_follow(LynDb *db) {
     if ((now != 0) == db->away) return;
     pthread_mutex_lock(&db->mu);
     db->away = now != 0;
+    lyn_ready_drop(db);
+    lyn_cached_note(db, NULL);
     sqlite3_set_authorizer((sqlite3 *)db->sqlite_handle, db->away ? refuse : NULL, NULL);
     pthread_mutex_unlock(&db->mu);
     fprintf(stderr, now == 0 ? "[lyn] The database file %s is back\n" : now > 0 ? "[lyn] Another file is at %s now: the one that was open isn't used any more\n"
@@ -186,6 +190,7 @@ LynDb *lyn_db_open(const char *path) {
         sqlite3_exec(h, "SELECT 1 FROM sqlite_master LIMIT 1", NULL, NULL, NULL); /* the -wal is there from the first look on */
         if (file_at(path, "-wal", db->wal, NULL)) note_wal(db);
     }
+    lyn_ready_look(db);
     return db;
 }
 
@@ -212,6 +217,8 @@ void lyn_db_close(LynDb *db) {
     pthread_mutex_lock(&db->mu);
     lyn_remote_free(db->remote);
     db->remote = NULL;
+    lyn_ready_free(db);
+    lyn_cached_free(db);
     sqlite3 *h = (sqlite3 *)db->sqlite_handle;
     bool left = h && lyn_db_look(db, NULL) != 0;
     if (left) { /* the file goes whole to wherever it was moved: SQLite leaves its last changes in the -wal then */
@@ -388,6 +395,7 @@ static bool remote_run(LynDb *db, const char *sql, const LynVal *params, bool ro
     if (!ok) db_failed(db, db->remote->why, sql);
     else record_query(db, sql, params, done->rows && lyn_arr_len(done->rows) ? (int64_t)lyn_arr_len(done->rows) : done->changed, now_ms() - t0);
     db->remote->changed = done->changed;
+    lyn_cached_note(db, sql);
     pthread_mutex_unlock(&db->mu);
     if (ok) detect_tables(db, sql);
     return ok;
@@ -405,20 +413,23 @@ static LynVal *query(LynDb *db, const char *sql, const LynVal *params, bool *ok)
     double t0 = now_ms();
     sqlite3 *h = (sqlite3 *)db->sqlite_handle;
     sqlite3_stmt *stmt = NULL;
+    const char *rest = NULL;
     LynVal *rows = lyn_arr();
     db->last_err[0] = '\0';
     db->ran++;
 
-    if (sqlite3_prepare_v2(h, sql, -1, &stmt, NULL) != SQLITE_OK) {
+    if (lyn_ready_take(db, sql, &stmt, &rest) != SQLITE_OK) {
         db_failed(db, problem(db, sqlite3_errmsg(h)), sql);
         *ok = false;
         pthread_mutex_unlock(&db->mu);
         return rows;
     }
+    lyn_ready_note(db, sql);
     bind_params(stmt, params);
-    int ncols = sqlite3_column_count(stmt), step;
+    int step;
     while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
         LynVal *row = lyn_obj();
+        const int ncols = sqlite3_column_count(stmt); /* (now: a table may have got one since the statement was prepared) */
         for (int c = 0; c < ncols; c++) {
             const char *name = sqlite3_column_name(stmt, c);
             int ct = sqlite3_column_type(stmt, c);
@@ -434,7 +445,8 @@ static LynVal *query(LynDb *db, const char *sql, const LynVal *params, bool *ok)
         lyn_arr_push(rows, row);
     }
     if (step != SQLITE_DONE) { db_failed(db, problem(db, sqlite3_errmsg(h)), sql); *ok = false; }
-    sqlite3_finalize(stmt);
+    lyn_ready_give(db, stmt, step != SQLITE_DONE);
+    lyn_cached_note(db, sql);
     record_query(db, sql, params, (int64_t)lyn_arr_len(rows), now_ms() - t0);
     pthread_mutex_unlock(&db->mu);
     detect_tables(db, sql);
@@ -477,7 +489,7 @@ int64_t lyn_db_exec(LynDb *db, const char *sql, const LynVal *params) {
     db->ran++;
 
     const char *rest = NULL;
-    if (sqlite3_prepare_v2(h, sql, -1, &stmt, &rest) != SQLITE_OK) {
+    if (lyn_ready_take(db, sql, &stmt, &rest) != SQLITE_OK) {
         db_failed(db, problem(db, sqlite3_errmsg(h)), sql);
         pthread_mutex_unlock(&db->mu);
         return -1;
@@ -489,16 +501,19 @@ int64_t lyn_db_exec(LynDb *db, const char *sql, const LynVal *params) {
         pthread_mutex_unlock(&db->mu);
         return !params && lyn_db_exec_script(db, sql) ? 0 : -1;
     }
+    lyn_ready_note(db, sql);
     bind_params(stmt, params);
     int rc = sqlite3_step(stmt);
     if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
         db_failed(db, problem(db, sqlite3_errmsg(h)), sql);
-        sqlite3_finalize(stmt);
+        lyn_ready_give(db, stmt, true);
+        lyn_cached_note(db, sql);
         pthread_mutex_unlock(&db->mu);
         return -1;
     }
     int64_t ch = sqlite3_changes(h);
-    sqlite3_finalize(stmt);
+    lyn_ready_give(db, stmt, false);
+    lyn_cached_note(db, sql);
     record_query(db, sql, params, ch, now_ms() - t0);
     pthread_mutex_unlock(&db->mu);
     detect_tables(db, sql);
@@ -511,6 +526,7 @@ bool lyn_db_exec_script(LynDb *db, const char *sql) {
     if (db->remote) {
         db->last_err[0] = '\0';
         bool ok = lyn_remote_script(db->remote, sql, NULL);
+        lyn_cached_note(db, NULL);
         if (!ok) db_failed(db, db->remote->why, sql);
         pthread_mutex_unlock(&db->mu);
         if (ok) detect_tables(db, sql);
@@ -518,7 +534,9 @@ bool lyn_db_exec_script(LynDb *db, const char *sql) {
     }
     sqlite3 *h = (sqlite3 *)db->sqlite_handle;
     char *err = NULL;
+    lyn_ready_note(db, sql);
     int rc = sqlite3_exec(h, sql, NULL, NULL, &err);
+    lyn_cached_note(db, NULL);
     if (err) {
         db_failed(db, problem(db, err), sql);
         sqlite3_free(err);
@@ -559,16 +577,46 @@ int64_t lyn_db_changes(LynDb *db) {
     return c;
 }
 
-/* Called after every request: work that was begun and not committed must not leak into the next
- * visitor's request, which uses the same connection. True when something was rolled back. */
-bool lyn_db_end_request(LynDb *db) {
+bool lyn_db_undo(LynDb *db) {
     if (!usable(db, "")) return false;
     pthread_mutex_lock(&db->mu);
     bool open = db->remote ? lyn_remote_end(db->remote) : !sqlite3_get_autocommit((sqlite3 *)db->sqlite_handle);
     if (open && !db->remote) sqlite3_exec((sqlite3 *)db->sqlite_handle, "ROLLBACK", NULL, NULL, NULL);
+    if (open) lyn_cached_undo(db);
     pthread_mutex_unlock(&db->mu);
     lyn_tx_forget(db);
     return open;
+}
+
+/* Work that was begun and not committed must not leak into the next visitor's request, which uses the same connection, and
+ * neither must anything else that the connection remembers */
+bool lyn_db_end_request(LynDb *db) {
+    if (!usable(db, "")) return false;
+    bool open = lyn_db_undo(db);
+    pthread_mutex_lock(&db->mu);
+    if (db->remote) lyn_remote_clean(db->remote); else if (!db->away) lyn_ready_clean(db);
+    pthread_mutex_unlock(&db->mu);
+    return open;
+}
+
+bool lyn_db_changed_connection(const LynDb *db) { return db->remote ? db->remote->stays != 0 : lyn_ready_stays(db); }
+
+void lyn_db_moved(LynDb *db) { if (!db->remote) lyn_db_follow(db); }
+
+void lyn_db_told(LynDb *db, const char *sql, const LynVal *params, const LynVal *rows) {
+    pthread_mutex_lock(&db->mu);
+    record_query(db, sql, params, (int64_t)lyn_arr_len(rows), 0);
+    pthread_mutex_unlock(&db->mu);
+    detect_tables(db, sql);
+}
+
+void lyn_db_setup(LynDb *db, bool begins) {
+    if (!usable(db, "")) return;
+    if (begins) lyn_db_end_request(db); /* (a migration may have set something) */
+    pthread_mutex_lock(&db->mu);
+    if (db->remote) lyn_remote_setup(db->remote, begins);
+    else if (!begins) lyn_ready_look(db);
+    pthread_mutex_unlock(&db->mu);
 }
 
 /* A column that holds a secret: never in exports, Studio, the console or the signed-in user's data */
@@ -1031,7 +1079,7 @@ LynVal *lyn_migrate_dir(LynDb *db, const char *dir, bool back) {
     if (ok) ok = lyn_db_commit(db);
     if (!ok) {
         if (!why[0]) snprintf(why, sizeof(why), "%.500s", db->last_err);
-        lyn_db_end_request(db); /* rolls back */
+        lyn_db_undo(db);
         snprintf(db->last_err, sizeof(db->last_err), "%s", why);
         lyn_free(done);
         done = NULL;
@@ -1341,6 +1389,7 @@ bool lyn_db_run_sql(LynDb *db, const char *sql, int64_t *affected, bool *left_op
     if (db->remote) {
         LynRemote *r = db->remote;
         bool was = lyn_remote_in_transaction(r), did = lyn_remote_script(r, sql, affected);
+        lyn_cached_note(db, NULL);
         if (!did) snprintf(why, cap, "%s", r->why);
         if (!was && lyn_remote_end(r) && did) {
             snprintf(why, cap, "This began a transaction and didn't end it, so what it did since then was rolled back");
@@ -1354,9 +1403,11 @@ bool lyn_db_run_sql(LynDb *db, const char *sql, int64_t *affected, bool *left_op
     int64_t before = sqlite3_total_changes64(h);
     bool was_open = !sqlite3_get_autocommit(h); /* the app's, which ends it itself */
     char *msg = NULL;
+    lyn_ready_note(db, sql);
     time_t until = time(NULL) + 10; /* as for one that only reads */
     sqlite3_progress_handler(h, 100000, too_late, &until);
     int rc = sqlite3_exec(h, sql, NULL, NULL, &msg);
+    lyn_cached_note(db, NULL);
     sqlite3_progress_handler(h, 0, NULL, NULL);
     bool ok = rc == SQLITE_OK;
     if (rc == SQLITE_INTERRUPT) snprintf(why, cap, "Stopped: it took more than 10 seconds. Nothing of the statement that ran then is kept");

@@ -81,7 +81,7 @@ bool lyn_db_commit(LynDb *db) {
         if (lyn_db_exec(db, "COMMIT", NULL) < 0) {
             for (size_t i = 0; i < n; i++) if (a[i].drop) a[i].drop(a[i].arg);
             free(a);
-            lyn_db_end_request(db);
+            lyn_db_undo(db);
             return false;
         }
         t->level = 0;

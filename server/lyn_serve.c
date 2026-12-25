@@ -41,11 +41,13 @@
 
 enum { EXIT_RELOAD = 90, EXIT_NO_START = 92 };
 
-static volatile sig_atomic_t g_stop;
+static volatile sig_atomic_t g_stop; /* another thread reads it (lyn_stop.c), so: told_to_stop() and stop_now() */
 static volatile sig_atomic_t g_code; /* what this process ends with when something in it doesn't end (lyn_stop.c) */
 static LynBegun *g_begun; /* shared with every worker */
 static LynLife *g_life;   /* the same, about the one that runs */
-static void on_stop(int sig) { (void)sig; g_stop = 1; }
+static bool told_to_stop(void) { return __atomic_load_n(&g_stop, __ATOMIC_ACQUIRE); }
+static void stop_now(void) { __atomic_store_n(&g_stop, 1, __ATOMIC_RELEASE); }
+static void on_stop(int sig) { (void)sig; stop_now(); }
 static void on_child(int sig) { (void)sig; }
 
 static void nap_ms(int ms) {
@@ -185,7 +187,7 @@ static int worker(const char *dir, int listen_fd, int ready, int alive, bool aga
 
     int code = 0;
     Replaced other = {0};
-    while (!g_stop) {
+    while (!told_to_stop()) {
         if (has_jobs && !jobs && now_ms() >= jobs_at) has_jobs = (jobs = lyn_worker_start(app)) != NULL;
         struct pollfd pf = {alive, POLLIN, 0};
         if (poll(&pf, 1, 250) > 0) { char c; if (read(alive, &c, 1) <= 0) break; }
@@ -196,8 +198,8 @@ static int worker(const char *dir, int listen_fd, int ready, int alive, bool aga
         if (now != seen && now == last) { code = EXIT_RELOAD; break; }
         last = now;
     }
-    g_code = code;
-    g_stop = 1; /* also when the parent is gone, or a file changed */
+    __atomic_store_n(&g_code, code, __ATOMIC_RELAXED);
+    stop_now(); /* also when the parent is gone, or a file changed */
     lyn_worker_stop(jobs);
     lyn_server_stop(srv);
     lyn_share_close(&app->live);
@@ -251,7 +253,7 @@ static bool answer_meanwhile(int listen_fd, int64_t ms, const char *watch) {
     void (*was)(int) = signal(SIGPIPE, SIG_IGN);
     fcntl(listen_fd, F_SETFL, fcntl(listen_fd, F_GETFL, 0) | O_NONBLOCK);
     for (int i = 0; i < CALLERS; i++) callers[i].fd = -1;
-    for (int64_t now; !g_stop && !changed && (now = now_ms()) < end;) {
+    for (int64_t now; !told_to_stop() && !changed && (now = now_ms()) < end;) {
         int64_t left = end - now, seconds = (left + 999) / 1000;
         for (int i = 0; i < CALLERS; i++) pf[i] = (struct pollfd){callers[i].fd, POLLIN, 0}; /* (poll passes over -1) */
         pf[CALLERS] = (struct pollfd){listen_fd, POLLIN, 0};
@@ -292,7 +294,7 @@ static bool answer_meanwhile(int listen_fd, int64_t ms, const char *watch) {
         bool fresh = now_ms() < c->until - HOLD_MS + FINISH_MS; /* (its request may be on its way) */
         if (c->fd >= 0 && !c->told && !fresh) { close(c->fd); c->fd = -1; }
     }
-    for (int64_t left, until = now_ms() + FINISH_MS; !g_stop && (left = until - now_ms()) > 0;) {
+    for (int64_t left, until = now_ms() + FINISH_MS; !told_to_stop() && (left = until - now_ms()) > 0;) {
         int here = 0;
         for (int i = 0; i < CALLERS; i++) { pf[i] = (struct pollfd){callers[i].fd, POLLIN, 0}; here += callers[i].fd >= 0; }
         if (here == 0) break;
@@ -341,7 +343,7 @@ int lyn_serve(const char *root_dir, const char *host, int port) {
     bool first = true;
     int wait_s = 0, jobs_wait_s = 0;
     int64_t jobs_at = 0;
-    while (!g_stop) {
+    while (!told_to_stop()) {
         int ready[2], status = 0;
         if (pipe(ready) != 0) { perror("pipe"); return 1; }
         fcntl(ready[1], F_SETFD, FD_CLOEXEC);
@@ -361,7 +363,7 @@ int lyn_serve(const char *root_dir, const char *host, int port) {
         close(ready[1]);
         char c = 0;
         ssize_t n;
-        while ((n = read(ready[0], &c, 1)) < 0 && errno == EINTR && !g_stop) {}
+        while ((n = read(ready[0], &c, 1)) < 0 && errno == EINTR && !told_to_stop()) {}
         close(ready[0]);
         int64_t since = now_ms();
         if (n == 1 && first) {
@@ -377,11 +379,11 @@ int lyn_serve(const char *root_dir, const char *host, int port) {
         sigaddset(&hold, SIGINT); sigaddset(&hold, SIGTERM); sigaddset(&hold, SIGHUP); sigaddset(&hold, SIGCHLD);
         sigprocmask(SIG_BLOCK, &hold, &was);
         while (waitpid(pid, &status, WNOHANG) == 0) {
-            if (g_stop && !told) { kill(pid, SIGTERM); told = true; }
+            if (told_to_stop() && !told) { kill(pid, SIGTERM); told = true; }
             sigsuspend(&was);
         }
         sigprocmask(SIG_SETMASK, &was, NULL);
-        if (g_stop) break;
+        if (told_to_stop()) break;
         int code = why_ended(status, why, sizeof(why));
         if (n != 1 && first) { close(fd); return 1; }
         first = false;
@@ -393,7 +395,7 @@ int lyn_serve(const char *root_dir, const char *host, int port) {
             jobs_wait_s = longer(jobs_wait_s);
             jobs_at = now_ms() + jobs_wait_s * 1000;
             fprintf(stderr, "[lyn] the worker ended (%s); starting another one; jobs and scheduled tasks wait %d s\n", why, jobs_wait_s);
-        } else if (g_life->asked || (n == 1 && now_ms() - since > 10000)) {
+        } else if (__atomic_load_n(&g_life->asked, __ATOMIC_RELAXED) || (n == 1 && now_ms() - since > 10000)) {
             wait_s = 0;
             fprintf(stderr, "[lyn] the worker ended (%s); starting another one\n", why);
         } else {
@@ -422,7 +424,7 @@ static int work_on(const char *dir, bool tasks, bool once, int *done) {
     lyn_stop_watch(app, &g_stop, &g_code);
     int code = 0;
     Replaced other = {0};
-    while (!g_stop) {
+    while (!told_to_stop()) {
         if (tasks ? lyn_work_one_task(app, (int64_t)time(NULL)) : lyn_work_one_job(app)) { (*done)++; continue; }
         if (replaced(app->db, &other)) { code = EXIT_RELOAD; break; }
         if (once && !other.there) { code = app->db->away ? 1 : 0; break; }

@@ -183,6 +183,7 @@ uint64_t lynt_ask(uint32_t what, const uint8_t *in, size_t n) {
         case 43: r = say("false"); break;
         case 44: { char h[600]; snprintf(h, sizeof(h), "test:%s", a); r = say_text(h); break; }
         case 45: { char *h = a_text(&p); r = say(strncmp(h, "test:", 5) == 0 && strcmp(h + 5, a) == 0 ? "true" : "false"); free(h); break; }
+        case 47: r = say(""); break;
         case 48: r = say(account ? "true" : "false"); break;
         case 50: case 60: case 81: k = find(area, a, 0); r = say(k && k->value ? k->value : "null"); break;
         case 61: { char *c = strrchr(p, ','); if (c) *c = 0; } /* fall through */

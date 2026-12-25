@@ -1637,7 +1637,7 @@ void lyn_http_handle(LynApp *app, LynVal *req, LynHttpResponse *resp) {
             lyn_arr_push(resp->set_cookies, lyn_clone(lyn_arr_get(rc.page.set_cookies, i)));
         if (rc.session.dirty) {
             char *ck = lyn_session_cookie_header(&rc.session);
-            lyn_arr_push(resp->set_cookies, lyn_str(ck));
+            if (ck) lyn_arr_push(resp->set_cookies, lyn_str(ck));
             free(ck);
         }
         /* Pages differ per visitor: no shared cache may keep one */

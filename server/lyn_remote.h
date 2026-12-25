@@ -32,6 +32,13 @@ typedef struct LynRemote {
     uint32_t  number;  /* the server's for this connection */
     uint8_t   seq;     /* MySQL counts its packets */
     bool      maria;
+    int       stays;   /* something of this request may be left on the connection; 2: it must end for that */
+    bool      setting_up; /* @Init runs: the SETs of the app are kept in setup, for each connection */
+    char    **setup;
+    size_t    setups;
+    struct LynMysqlOne *kept; /* MySQL: statements that stay prepared */
+    size_t    keeps;
+    unsigned  code;    /* the number of MySQL's last error */
     char      why[512];
 } LynRemote;
 
@@ -49,9 +56,28 @@ bool       lyn_remote_script(LynRemote *r, const char *sql, int64_t *changed);
 bool       lyn_remote_in_transaction(const LynRemote *r);
 /* What was open is rolled back; true when something was */
 bool       lyn_remote_end(LynRemote *r);
+/* What else the last request left on the connection goes, before the next one gets it */
+void       lyn_remote_clean(LynRemote *r);
+/* Around @Init: each SET that runs there belongs to every connection */
+void       lyn_remote_setup(LynRemote *r, bool begins);
 
 /* Is there another statement behind the first one? */
 bool       lyn_sql_is_more(LynDbKind kind, const char *sql);
+/* Does the connection remember something of it, such as a setting or a temporary table? 2: only a new one forgets it. What a
+ * function of the database does isn't seen. */
+int        lyn_sql_stays(LynDbKind kind, const char *sql);
+
+/* What a statement changes: 0 nothing, 1 rows of tables that it names, 2 anything */
+int        lyn_sql_writes(LynDbKind kind, const char *sql);
+/* One statement that only reads */
+bool       lyn_sql_is_read(LynDbKind kind, const char *sql);
+bool       lyn_sql_is_rollback(LynDbKind kind, const char *sql);
+/* Or one that begins a transaction, which at MySQL commits the one that is open */
+bool       lyn_sql_is_commit(LynDbKind kind, const char *sql);
+/* {name: true} of all that stands in it as a name or a word, in small letters; not what is in texts and comments. NULL: there
+ * are too many. target (may be NULL): the table that an INSERT, UPDATE or DELETE is about */
+LynVal    *lyn_sql_names(LynDbKind kind, const char *sql, const char **target);
+char      *lyn_sql_low(const char *s); /* (free it) */
 
 /* For the two drivers */
 bool       lyn_remote_fail(LynRemote *r, const char *fmt, ...);
@@ -67,6 +93,8 @@ void       lyn_pg_bye(LynRemote *r);
 bool       lyn_mysql_sign_in(LynRemote *r);
 bool       lyn_mysql_run(LynRemote *r, const char *sql, const LynVal *params, bool rows, LynDone *done);
 void       lyn_mysql_bye(LynRemote *r);
+bool       lyn_mysql_reset(LynRemote *r);  /* as after the sign-in */
+void       lyn_mysql_forget(LynRemote *r); /* the prepared statements: they went with their connection */
 
 /* ---------------- Lyn's own tables ---------------- */
 

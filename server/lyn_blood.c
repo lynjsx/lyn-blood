@@ -204,6 +204,7 @@ static bool may_draw(LynReqCtx *rc, const char *comp) {
 static uint64_t island(LynReqCtx *rc, const char *comp) {
     LynVal *info = rc && rc->app ? lyn_obj_get(rc->app->comp_js, comp) : NULL;
     if (!rc) return 0;
+    if (!info || !*lyn_obj_get_str(info, "js", "")) return 0; /* nothing in it is alive in the browser: it is plain markup there */
     if (info) rc->needs_lyn = true;
     if (lyn_obj_get_bool(info, "needs_blocks", false))  rc->needs_blocks = true;
     if (lyn_obj_get_bool(info, "needs_context", false)) rc->needs_context = true;

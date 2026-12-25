@@ -656,7 +656,7 @@ static LynVal *queue_stats(LynApp *app) {
 
 static LynVal *payload_of(const LynVal *row) {
     const char *raw = lyn_obj_get_str(row, "payload", "");
-    LynVal *v = lyn_json_parse(raw, NULL, 0);
+    LynVal *v = lyn_json_own(raw, NULL, 0);
     return v ? v : lyn_str(raw);
 }
 
@@ -744,7 +744,7 @@ static void api_queue(LynApp *app, LynHttpResponse *resp) {
         lyn_obj_set_str(j, "status", strcmp(st, "dead") == 0 ? "failed" : st);
         lyn_obj_set_int(j, "progress", lyn_obj_get_int(r, "progress", 0));
         set_job_text(app, j, "message", lyn_obj_get_str(r, "progress_msg", ""), false);
-        LynVal *result = lyn_json_parse(lyn_obj_get_str(r, "result", ""), NULL, 0);
+        LynVal *result = lyn_json_own(lyn_obj_get_str(r, "result", ""), NULL, 0);
         lyn_obj_set(j, "result", result ? result : lyn_null());
         set_job_text(app, j, "error", err, true);
         lyn_obj_set_int(j, "updatedAt", lyn_obj_get_int(r, "updated_at", 0));

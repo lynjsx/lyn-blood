@@ -56,7 +56,7 @@ static int64_t now_ms(void) {
 static void *watch(void *arg) {
     const Watch *w = (const Watch *)arg;
     const struct timespec nap = {0, 100 * 1000000L};
-    while (!*w->stop) nanosleep(&nap, NULL);
+    while (!__atomic_load_n(w->stop, __ATOMIC_ACQUIRE)) nanosleep(&nap, NULL);
     int64_t since = now_ms(), idle = since; /* idle: since when no job runs any more. What is left to do then has its own time */
     for (;; nanosleep(&nap, NULL)) {
         pthread_mutex_lock(&at.mu);
@@ -70,7 +70,7 @@ static void *watch(void *arg) {
 #ifdef LYN_COUNTED
         LYN_COUNTED(); /* (the tests' count of the lines that ran) */
 #endif
-        _exit(*w->code);
+        _exit(__atomic_load_n(w->code, __ATOMIC_RELAXED));
     }
     return NULL;
 }

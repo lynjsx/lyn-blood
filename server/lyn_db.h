@@ -31,6 +31,8 @@ typedef struct {
     size_t          ran;         /* statements, for tests that count them */
     size_t          failures;    /* statements that failed: a migration in C sees by it that one did */
     size_t          query_count; /* all that were logged; query_log keeps the last ones. Both under mu: other threads add to them */
+    struct LynReady *ready;      /* statements that stay prepared, and how a request finds the connection (lyn_ready.c) */
+    struct LynCached *cached;    /* answers that are kept (lyn_cached.c) */
     struct LynRemote *remote;    /* PostgreSQL or MySQL instead of a file (lyn_remote.h); sqlite_handle is NULL then */
 } LynDb;
 
@@ -51,6 +53,8 @@ int     lyn_db_look(const LynDb *db, uint64_t *seen);
 /* Before each request, job and task, under the app's lock: while another file or none is there, statements fail and say so.
  * lync serve and queue:work start again with the other file; when the same one is back, it goes on. */
 void    lyn_db_follow(LynDb *db);
+/* The same before an answer that was kept is given (db->mu isn't held) */
+void    lyn_db_moved(LynDb *db);
 void    lyn_db_set_hook(LynDb *db, LynDbTableHook hook, void *ud);
 
 /* Parameterized Queries */
@@ -62,7 +66,14 @@ int64_t lyn_db_exec(LynDb *db, const char *sql, const LynVal *params);
 bool    lyn_db_exec_script(LynDb *db, const char *sql);
 int64_t lyn_db_last_insert_id(LynDb *db);
 int64_t lyn_db_changes(LynDb *db);
+/* After each request, job and task, which all use this one connection: a transaction that is open is rolled back (true), and
+ * what else the request left behind goes: temporary tables, attached files, settings (PRAGMA, SET), variables, locks. */
 bool    lyn_db_end_request(LynDb *db);
+/* Only the transaction, in the middle of a request */
+bool    lyn_db_undo(LynDb *db);
+/* Around @Init: what the app sets there for the connection stays for all requests. Of a server's connection that is each SET,
+ * which is run again whenever the connection was cleaned or made again. */
+void    lyn_db_setup(LynDb *db, bool begins);
 bool    lyn_db_is_secret_column(const char *name);
 /* INSERT INTO accounts VALUES (?, ?): it names no column, and one of the table's is a secret. Not in the query log. */
 size_t  lyn_db_logged(LynDb *db);

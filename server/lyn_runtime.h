@@ -86,6 +86,9 @@ void        admin_register(LynAdminItem item);
 /* DB helpers (using active app's SQLite DB) */
 LynVal     *db_query(const char *sql, const LynVal *params);
 LynVal     *db_query_one(const char *sql, const LynVal *params);
+/* The answer is kept for so many seconds, or until this process writes to a table that it is from */
+LynVal     *db_query_cached(int seconds, const char *sql, const LynVal *params);
+LynVal     *db_query_one_cached(int seconds, const char *sql, const LynVal *params);
 int64_t     db_exec(const char *sql, const LynVal *params);
 int64_t     db_last_id(void);
 bool        db_begin(void);

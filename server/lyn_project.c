@@ -490,6 +490,33 @@ static LynVal *give_layouts(Pages *app, const char *pages_dir) {
     return l;
 }
 
+/* AboutUs, about-us and about_us are one name */
+static bool same_name(const char *a, const char *b) {
+    for (;; a++, b++) {
+        while (*a == '-' || *a == '_') a++;
+        while (*b == '-' || *b == '_') b++;
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return false;
+        if (!*a) return true;
+    }
+}
+
+/* The component that is the page of this file: the one with the file's name, or the only one. In [id].lynb the one that takes id.
+ * comps' length: the file has several, and nothing says which */
+static size_t the_page(const char *stem, const LynVal *comps) {
+    size_t n = lyn_arr_len(comps), some = 0, at = 0, taking = 0, taker = 0;
+    char want[300] = "";
+    if (*stem == '[') snprintf(want, sizeof(want), "%.*s", (int)strcspn(stem + 1, "]"), stem + 1);
+    for (size_t k = 0; k < n; k++) {
+        const LynVal *cm = lyn_arr_get(comps, k), *params = lyn_obj_get(cm, "params");
+        const char *name = lyn_obj_get_str(cm, "short", "");
+        if (same_name(name, stem)) return k;
+        if (lyn_strcasecmp(name, "Layout") == 0 || lyn_strcasecmp(name, "NotFound") == 0) continue;
+        some++; at = k;
+        for (size_t j = 0; *want && j < lyn_arr_len(params); j++) if (strcmp(lyn_obj_get_str(lyn_arr_get(params, j), "name", ""), want) == 0) { taking++; taker = k; }
+    }
+    return some == 1 ? at : taking == 1 ? taker : n;
+}
+
 /* Which address, layout and "not found" page the components of one file are */
 static void find_pages(Pages *app, const char *pages_dir, const char *file, const LynVal *comps, LynVal *errors) {
     const char *base = strrchr(file, '/');
@@ -497,11 +524,19 @@ static void find_pages(Pages *app, const char *pages_dir, const char *file, cons
     char stem[300];
     snprintf(stem, sizeof(stem), "%.*s", (int)(strlen(base) - lyn_source_end(base)), base);
     bool routed = false;
+    const bool below = *pages_dir && under(pages_dir, file);
+    const size_t pick = below ? the_page(stem, comps) : 0;
+    if (below && pick == lyn_arr_len(comps) && pick > 1) {
+        char msg[700];
+        const LynVal *cm = lyn_arr_get(comps, 0);
+        snprintf(msg, sizeof(msg), *stem == '[' ? "This file has several components: the page is the one that takes a parameter with the name in the brackets of %.200s" : "This file has several components, and none has its name: the page is the one that is called like the file, %.200s", stem);
+        add_error(errors, "PAGE", file, lyn_obj_get_int(cm, "line", 1), msg);
+    }
     for (size_t k = 0; k < lyn_arr_len(comps); k++) routed = routed || lyn_obj_has(lyn_obj_get(lyn_arr_get(comps, k), "annotations"), "Route");
     for (size_t k = 0; k < lyn_arr_len(comps); k++) {
         const LynVal *cm = lyn_arr_get(comps, k), *anns = lyn_obj_get(cm, "annotations");
         const char *name = lyn_obj_get_str(cm, "short", "");
-        bool page = *pages_dir && under(pages_dir, file) && k == 0;
+        bool page = below && k == pick;
         if (lyn_obj_has(anns, "Layout") || lyn_strcasecmp(name, "Layout") == 0 || (page && lyn_strcasecmp(stem, "layout") == 0)) add_layout(app, pages_dir, file, cm, errors);
         else if (lyn_obj_has(anns, "NotFound") || lyn_strcasecmp(name, "NotFound") == 0 || (page && (lyn_strcasecmp(stem, "notfound") == 0 || lyn_strcasecmp(stem, "not_found") == 0)))
             one_only(app->notfound, &app->notfound_file, cm, "page for wrong addresses", errors);
@@ -943,6 +978,7 @@ LynApp *lyn_app_load(const char *root_dir, LynVal **errors_out) {
     lyn_req_init(&rc, app, none);
     LynReqCtx *prev = lyn_cur_rc();
     lyn_set_cur_rc(&rc);
+    lyn_db_setup(app->db, true);
     lyn_perms_begin_code(app->perms);
     bool all = true;
     app->starting = true;
@@ -959,6 +995,7 @@ LynApp *lyn_app_load(const char *root_dir, LynVal **errors_out) {
     }
     app->starting = false;
     lyn_perms_end_code(app->perms, all);
+    lyn_db_setup(app->db, false);
     lyn_set_cur_rc(prev);
     lyn_req_free(&rc);
     lyn_free(none);

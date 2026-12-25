@@ -1050,7 +1050,7 @@ static LynVal *run_endpoint(LynReqCtx *rc, const LynVal *item, const LynVal *met
         *status = rc->page.status ? rc->page.status : 200;
         if (rc->page.is_raw) {
             lyn_free(own);
-            own = rc->page.raw_body ? lyn_json_parse(rc->page.raw_body, NULL, 0) : NULL;
+            own = rc->page.raw_body ? lyn_json_own(rc->page.raw_body, NULL, 0) : NULL;
             if (!own) own = lyn_strn(rc->page.raw_body ? rc->page.raw_body : "", rc->page.raw_body_len);
         } else if (rc->page.redirect_url) { lyn_free(own); own = lyn_obj(); lyn_obj_set_str(own, "redirect", rc->page.redirect_url); }
         lyn_db_drop_secrets(own);

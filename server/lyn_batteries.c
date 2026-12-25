@@ -315,7 +315,7 @@ static LynVal *redis_answer(int fd, int depth) {
     if (*line == '-') { fprintf(stderr, "[lyn] Redis: %s\n", line + 1); return lyn_null(); }
     if (*line == '$') {
         if (len < 0) return lyn_null();
-        if (len > 16 * 1024 * 1024) return NULL;
+        if (len > 512 * 1024 * 1024) return NULL; /* no value of Redis is larger */
         char *t = (char *)malloc((size_t)len + 1);
         LynVal *v = read_n(fd, t, (size_t)len) && read_n(fd, crlf, 2) ? lyn_strn(t, (size_t)len) : NULL;
         free(t);
@@ -432,10 +432,17 @@ static void cache_room(LynCache *c, int64_t now) {
     c->mem = keep;
 }
 
+/* An entry of the file cache: the value stands one level down in it */
+static LynVal *read_entry(const char *raw) { return lyn_json_parse_ex(raw, strlen(raw), 0, LYN_JSON_OWN_DEPTH + 1, NULL, 0); }
 static LynVal *cache_entry_of(LynCache *c, const char *key, int64_t *until); /* and when it ends, 0: never */
 
 bool lyn_cache_set(LynCache *c, const char *key, const LynVal *val, int ttl_sec) {
     if (!c || !key) return false;
+    if (c->kind != LYN_CACHE_MEM) {
+        char what[200];
+        snprintf(what, sizeof(what), "The value of \"%.120s\" for the cache", key);
+        if (!lyn_json_keeps(val, what)) return false;
+    }
     pthread_mutex_lock(&c->mu);
     int64_t exp = ttl_sec > 0 ? (int64_t)time(NULL) + ttl_sec : 0;
     bool ok = true;
@@ -490,7 +497,7 @@ static LynVal *cache_entry_of(LynCache *c, const char *key, int64_t *until) {
         cache_file_path(c, key, p, sizeof(p));
         char *raw = lyn_read_file_alloc(p, NULL);
         if (raw) {
-            LynVal *e = lyn_json_parse(raw, NULL, 0);
+            LynVal *e = read_entry(raw);
             free(raw);
             if (e) {
                 int64_t exp = lyn_obj_get_int(e, "exp", 0);
@@ -504,7 +511,7 @@ static LynVal *cache_entry_of(LynCache *c, const char *key, int64_t *until) {
         const char *args[] = {"GET", k};
         char *reply = redis(c, args, 2);
         free(k);
-        if (reply) res = lyn_json_parse_ex(reply, strlen(reply), 16 * 1024 * 1024, 64, NULL, 0);
+        if (reply) res = lyn_json_own(reply, NULL, 0);
         free(reply);
     }
     pthread_mutex_unlock(&c->mu);
@@ -636,7 +643,7 @@ LynVal *lyn_cache_list(LynCache *c, size_t limit) {
             if (!cache_file_name(e->d_name) || snprintf(p, sizeof(p), "%s/%s", c->path_or_host, e->d_name) >= (int)sizeof(p)) continue;
             size_t n = 0;
             char *raw = lyn_read_file_alloc(p, &n);
-            LynVal *en = raw ? lyn_json_parse_ex(raw, n, 16 * 1024 * 1024, 64, NULL, 0) : NULL;
+            LynVal *en = raw ? read_entry(raw) : NULL;
             free(raw);
             int64_t exp = lyn_obj_get_int(en, "exp", 0);
             if (en && !(exp > 0 && now >= exp)) {

@@ -1,5 +1,7 @@
-/* The HTTP/1.1 server: reads one request per connection, strictly and within limits, hands it to
- * lyn_http_handle and writes the answer. One thread per connection, with a cap on how many. */
+/* The HTTP/1.1 server: reads one request after another from a connection, strictly and within limits, hands each to
+ * lyn_http_handle and writes its answer. One thread per connection, with a cap on how many. A connection stays open for the
+ * next request only when nobody can doubt where this one and its answer end. While it waits it gives its place to a new
+ * visitor who finds none. */
 #define _DARWIN_C_SOURCE
 #define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
@@ -12,13 +14,16 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -35,19 +40,23 @@
 #define BODY_SECONDS      60
 #define SEND_SECONDS      60
 #define STREAM_SECONDS    300                   /* then the browser connects again */
+#define KEEP_SECONDS      5                     /* a connection waits so long for its next request: LYN_KEEP_ALIVE_SECONDS */
+#define MOST_KEEP         600
+#define PLACES            (MAX_CONNECTIONS + 64) /* more, for those that are just ending and have given theirs away */
+#define FILES             1024                  /* this process wants to have open at once: connections, and what the app opens */
 #define THREAD_STACK      (8 * 1024 * 1024)     /* macOS gives a thread 512 KB, too little for deep pages */
 
 /* How far a connection is. Who has no answer yet (up to ASKED) gets one when this process ends, once: TOLD, or CUT when the
  * request may still be on its way (it has begun, or the connection is new): that is still read, for closing with a part
- * unread would take the answer back */
-enum { FREE, TAKEN, READING, SENDING, ASKED, ANSWERING, STREAMING, CUT, TOLD, OVER };
+ * unread would take the answer back. WAITING: for its next request. Whoever needs its place ends it then: ENDING, ENDED */
+enum { FREE, TAKEN, READING, SENDING, ASKED, ANSWERING, STREAMING, CUT, TOLD, OVER, WAITING, ENDING, ENDED };
 
 /* What a process that ends must find without a lock and without memory that may be broken */
 typedef struct {
     atomic_int  state;
     atomic_int  fd;
     atomic_bool head;       /* it is a HEAD request */
-    atomic_llong since;     /* now_ms() when it came */
+    atomic_llong since;     /* now_ms() when it came, or began to wait */
     pthread_t   thread;     /* who does it, from READING on */
 } Place;
 
@@ -57,10 +66,12 @@ struct LynServer {
     int           port;
     bool          owns_fd;
     atomic_bool   running;
-    atomic_int    connections;
+    int           keep;             /* seconds that a connection waits for its next request; 0: none does */
+    atomic_int    connections;      /* that have a place: without those that were ended while they waited */
+    atomic_int    threads;          /* that still use this */
     atomic_int    streams;
     atomic_long   body_bytes;
-    Place         places[MAX_CONNECTIONS];
+    Place         places[PLACES];
     pthread_t     thread;
 };
 
@@ -70,6 +81,8 @@ typedef struct {
     int        fd;
     char       remote_ip[64];
     long       reserved;    /* of MAX_BODIES_TOTAL, until the request is answered */
+    LynBuf     in;          /* what was read and belongs to the next request */
+    bool       more;        /* another request may follow this one, if its answer allows it */
 } Conn;
 
 /* From one state to the next, unless this connection was given its last answer meanwhile */
@@ -231,8 +244,16 @@ static int chunk_line(int fd, LynBuf *buf, size_t *pos, char *out, size_t cap, i
     }
 }
 
-/* Reads "Transfer-Encoding: chunked"; buf starts with what came along with the headers */
-static int read_chunked(int fd, LynBuf *buf, LynBuf *body, size_t max, int64_t deadline) {
+static void cut_off_front(LynBuf *b, size_t n) {
+    if (n >= b->len) { lynbuf_clear(b); return; }
+    memmove(b->data, b->data + n, b->len - n);
+    b->len -= n;
+    b->data[b->len] = '\0';
+}
+
+/* Reads "Transfer-Encoding: chunked"; buf starts with what came along with the headers, and has what comes behind the body
+ * in the end. *plain turns false when others may see another end in it than this does: an extension, or headers behind it */
+static int read_chunked(int fd, LynBuf *buf, LynBuf *body, size_t max, int64_t deadline, bool *plain) {
     size_t pos = 0;
     char line[256];
     for (;;) {
@@ -245,6 +266,7 @@ static int read_chunked(int fd, LynBuf *buf, LynBuf *body, size_t max, int64_t d
             size = size * 16 + (size_t)(c <= '9' ? c - '0' : c - 'a' + 10);
         }
         if (digits == 0 || (line[digits] && line[digits] != ';' && line[digits] != ' ')) return 400;
+        if (line[digits]) *plain = false;
         if (size == 0) break;
         if (size > max || body->len + size > max) return 413;
         st = need_bytes(fd, buf, pos, size + 2, deadline);
@@ -253,15 +275,15 @@ static int read_chunked(int fd, LynBuf *buf, LynBuf *body, size_t max, int64_t d
         pos += size;
         if (buf->data[pos] != '\r' || buf->data[pos + 1] != '\n') return 400;
         pos += 2;
-        memmove(buf->data, buf->data + pos, buf->len - pos);
-        buf->len -= pos;
+        cut_off_front(buf, pos);
         pos = 0;
     }
     /* trailers are read and dropped */
     for (int i = 0; i < 32; i++) {
         int st = chunk_line(fd, buf, &pos, line, sizeof(line), deadline);
         if (st) return st;
-        if (!line[0]) return 0;
+        if (!line[0]) { cut_off_front(buf, pos); return 0; }
+        *plain = false;
     }
     return 400;
 }
@@ -271,17 +293,30 @@ static bool ctype_is(const char *ct, const char *want) {
     return ct && lyn_strncasecmp(ct, want, n) == 0 && (ct[n] == '\0' || ct[n] == ';' || ct[n] == ' ');
 }
 
+/* Is this word in a header that is a list with commas? */
+static bool has_word(const char *list, const char *word) {
+    size_t n = strlen(word);
+    for (const char *p = list; p && *p;) {
+        p += strspn(p, " \t,");
+        size_t len = strcspn(p, ","), to = len;
+        while (to && (p[to - 1] == ' ' || p[to - 1] == '\t')) to--;
+        if (to == n && lyn_strncasecmp(p, word, n) == 0) return true;
+        p += len;
+    }
+    return false;
+}
+
 static void keep_reserved(Conn *c, long bytes) {
     atomic_fetch_sub(&c->srv->body_bytes, c->reserved - bytes);
     c->reserved = bytes;
 }
 
-/* Reads one request. Returns 0 with *out filled in, or the HTTP status to answer with (-1: say
- * nothing, the other side sent nothing at all). */
-static int read_request(Conn *c, LynVal **out) {
+/* Reads one request, and leaves what was sent behind it in c->in. Returns 0 with *out filled in, or the HTTP status to answer
+ * with (-1: say nothing, the other side sent nothing at all). later: it isn't the first one of its connection. */
+static int read_request(Conn *c, bool later, LynVal **out) {
     LynServer *srv = c->srv;
     int64_t deadline = now_ms() + HEAD_SECONDS * 1000;
-    LynBuf raw; lynbuf_init_cap(&raw, 4096);
+    LynBuf raw = c->in; /* (goes back there, or is freed, at the end) */
     LynBuf body; lynbuf_init(&body);
     LynVal *headers = lyn_obj();
     char chunk[4096];
@@ -289,17 +324,24 @@ static int read_request(Conn *c, LynVal **out) {
     char *target = NULL;
     size_t head_len = 0, scan = 0;
     int status = 0;
+    c->more = false;
+    lynbuf_init(&c->in);
 
     /* The head: everything up to the empty line */
-    while (!head_len) {
-        ssize_t n = read_some(c->fd, chunk, sizeof(chunk), deadline);
-        if (n <= 0) { status = raw.len == 0 ? -1 : (n == 0 ? 400 : 408); goto done; }
-        goes_on(c->place, READING, SENDING);
-        lynbuf_append(&raw, chunk, (size_t)n);
-        for (; scan + 4 <= raw.len; scan++) {
+    for (;;) {
+        if (raw.len) goes_on(c->place, READING, SENDING);
+        if (later && raw.len >= 2) { /* some send a line break behind a body, which is no part of it */
+            if (memcmp(raw.data, "\r\n", 2) == 0) cut_off_front(&raw, 2);
+            later = false;
+        }
+        for (; !later && scan + 4 <= raw.len; scan++) {
             if (memcmp(raw.data + scan, "\r\n\r\n", 4) == 0) { head_len = scan + 4; break; }
         }
         if ((head_len ? head_len : raw.len) > MAX_HEAD) { status = 431; goto done; }
+        if (head_len) break;
+        ssize_t n = read_some(c->fd, chunk, sizeof(chunk), deadline);
+        if (n <= 0) { status = raw.len == 0 ? -1 : (n == 0 ? 400 : 408); goto done; }
+        lynbuf_append(&raw, chunk, (size_t)n);
     }
     if (memchr(raw.data, '\0', head_len)) { status = 400; goto done; }
 
@@ -330,6 +372,8 @@ static int read_request(Conn *c, LynVal **out) {
             p = nl + 2;
         }
         if (!http10 && !lyn_http_header(headers, "Host")) { status = 400; goto done; }
+        const char *said = lyn_http_header(headers, "Connection");
+        c->more = srv->keep > 0 && !has_word(said, "close") && (!http10 || (has_word(said, "keep-alive") && !lyn_http_header(headers, "Transfer-Encoding")));
     }
 
     /* The body: its size is known before any of it is kept */
@@ -340,6 +384,7 @@ static int read_request(Conn *c, LynVal **out) {
         size_t max = ctype_is(ct, "multipart/form-data") ? MAX_UPLOAD : MAX_BODY;
         size_t want = 0;
         bool chunked = false;
+        size_t used = head_len;
         if (te) {
             if (cl) { status = 400; goto done; }
             if (lyn_strcasecmp(te, "chunked") != 0) { status = 501; goto done; }
@@ -361,13 +406,13 @@ static int read_request(Conn *c, LynVal **out) {
                 write_all(c->fd, "HTTP/1.1 100 Continue\r\n\r\n", 25, deadline);
             deadline = now_ms() + BODY_SECONDS * 1000;
             if (chunked) {
-                LynBuf rest; lynbuf_init_cap(&rest, 4096);
-                lynbuf_append(&rest, raw.data + head_len, raw.len - head_len);
-                status = read_chunked(c->fd, &rest, &body, max, deadline);
-                lynbuf_free(&rest);
+                cut_off_front(&raw, head_len);
+                used = 0;
+                status = read_chunked(c->fd, &raw, &body, max, deadline, &c->more);
             } else {
                 size_t have = raw.len - head_len;
                 lynbuf_append(&body, raw.data + head_len, have < want ? have : want);
+                used += have < want ? have : want;
                 status = need_bytes(c->fd, &body, 0, want, deadline);
             }
             if (status) goto done;
@@ -376,6 +421,8 @@ static int read_request(Conn *c, LynVal **out) {
 
         *out = lyn_http_request(srv->app, method, target, headers, body.data, body.len, c->remote_ip, &status);
         headers = NULL;
+        cut_off_front(&raw, used);
+        if (raw.len && c->more) { c->in = raw; lynbuf_init(&raw); }
     }
 
 done:
@@ -388,11 +435,27 @@ done:
 
 /* ---------------- Writing an answer ---------------- */
 
+/* Is it clear to everybody where this answer ends, so that another one can follow it? */
+static bool ends_clearly(const LynHttpResponse *resp) {
+    char length[32];
+    snprintf(length, sizeof(length), "%zu", resp->body_len);
+    if (resp->status < 200) return false;
+    for (size_t i = 0; i < resp->headers->u.o.len; i++) {
+        const char *hk = resp->headers->u.o.entries[i].key, *hv = lyn_as_str(resp->headers->u.o.entries[i].val, "");
+        if (lyn_strcasecmp(hk, "Transfer-Encoding") == 0 || lyn_strcasecmp(hk, "Upgrade") == 0 || lyn_strcasecmp(hk, "Trailer") == 0) return false;
+        if (lyn_strcasecmp(hk, "Connection") == 0 && has_word(hv, "close")) return false;
+        if (lyn_strcasecmp(hk, "Content-Length") == 0 && strcmp(hv, length) != 0) return false;
+    }
+    return true;
+}
+
 static void put_headers(LynBuf *wire, const LynHttpResponse *resp) {
     for (size_t i = 0; i < resp->headers->u.o.len; i++) {
         const char *hk = resp->headers->u.o.entries[i].key;
         const char *hv = lyn_as_str(resp->headers->u.o.entries[i].val, "");
         if (lyn_has_crlf(hk, strlen(hk)) || lyn_has_crlf(hv, strlen(hv))) continue;
+        /* Lyn has said how long the answer is and what becomes of the connection: twice, or otherwise, nobody could follow */
+        if (lyn_strcasecmp(hk, "Content-Length") == 0 || lyn_strcasecmp(hk, "Connection") == 0 || lyn_strcasecmp(hk, "Keep-Alive") == 0) continue;
         lynbuf_appendf(wire, "%s: ", hk);
         /* An address is ASCII: programs in between read other bytes each in their own way. The rest stays, also a %41 */
         if (lyn_strcasecmp(hk, "Location") == 0) {
@@ -407,16 +470,20 @@ static void put_headers(LynBuf *wire, const LynHttpResponse *resp) {
     }
 }
 
-static void send_response(int fd, const LynHttpResponse *resp, bool head_only) {
+/* keep: the seconds that the connection stays open then, or 0 */
+static bool send_response(int fd, const LynHttpResponse *resp, bool head_only, int keep) {
     LynBuf wire; lynbuf_init_cap(&wire, resp->body_len + 1024);
-    lynbuf_appendf(&wire, "HTTP/1.1 %d %s\r\nConnection: close\r\n", resp->status, status_text(resp->status));
+    lynbuf_appendf(&wire, "HTTP/1.1 %d %s\r\n", resp->status, status_text(resp->status));
+    if (keep) lynbuf_appendf(&wire, "Connection: keep-alive\r\nKeep-Alive: timeout=%d\r\n", keep);
+    else lynbuf_puts(&wire, "Connection: close\r\n");
     if (!lyn_has_crlf(resp->ctype, strlen(resp->ctype))) lynbuf_appendf(&wire, "Content-Type: %s\r\n", resp->ctype);
     if (resp->status != 304 && resp->status != 204) lynbuf_appendf(&wire, "Content-Length: %zu\r\n", resp->body_len);
     put_headers(&wire, resp);
     lynbuf_puts(&wire, "\r\n");
     if (!head_only && resp->status != 304 && resp->status != 204) lynbuf_append(&wire, resp->body, resp->body_len);
-    write_all(fd, wire.data, wire.len, now_ms() + SEND_SECONDS * 1000);
+    bool ok = write_all(fd, wire.data, wire.len, now_ms() + SEND_SECONDS * 1000);
     lynbuf_free(&wire);
+    return ok;
 }
 
 static void send_error(int fd, int status) {
@@ -525,7 +592,7 @@ static void last_words(void) {
     atomic_store(&srv->running, false); /* who comes now is for the next worker */
     for (int round = 0; round < 100; round++) {
         bool busy = false;
-        for (int i = 0; i < MAX_CONNECTIONS; i++) {
+        for (int i = 0; i < PLACES; i++) {
             Place *p = &srv->places[i];
             int state = atomic_load(&p->state);
             if (state == FREE || state >= TOLD) continue;
@@ -584,35 +651,107 @@ void lyn_server_last_stack(char *stack, size_t size) {
     sigaltstack(&ss, NULL);
 }
 
-static void *connection_thread(void *arg) {
-    Conn *c = (Conn *)arg;
+/* ---------------- One connection ---------------- */
+
+/* Ends a connection that only waits. Its thread closes the socket, and not before ENDED: until then the number is its own */
+static bool end_waiting(LynServer *srv, Place *p) {
+    if (!goes_on(p, WAITING, ENDING)) return false;
+    shutdown(atomic_load(&p->fd), SHUT_RDWR); /* wakes the thread */
+    atomic_fetch_sub(&srv->connections, 1);
+    atomic_store(&p->state, ENDED);
+    return true;
+}
+
+/* Room for a new visitor: the connection that has waited longest for its next request ends. False when none waits. */
+static bool make_room(LynServer *srv) {
+    for (;;) {
+        Place *longest = NULL;
+        for (int i = 0; i < PLACES; i++) {
+            Place *p = &srv->places[i];
+            if (atomic_load(&p->state) == WAITING && (!longest || atomic_load(&p->since) < atomic_load(&longest->since))) longest = p;
+        }
+        if (!longest) return false;
+        if (end_waiting(srv, longest)) return true; /* (or its request has just come) */
+    }
+}
+
+/* Waits for the next request of a connection, or says that there is none */
+static bool another(Conn *c) {
+    Place *p = c->place;
+    if (!c->in.len) {
+        atomic_store(&p->since, now_ms());
+        if (!goes_on(p, ANSWERING, WAITING)) return false;
+        /* A second longer than it says: a request that is on its way when the time is over would be lost. (A server that stops
+         * either finds this one waiting, or is seen to stop here) */
+        int64_t until = now_ms() + (c->srv->keep + 1) * 1000, left;
+        bool came = false;
+        while (!came && atomic_load(&c->srv->running) && (left = until - now_ms()) > 0) {
+            struct pollfd pf = { c->fd, POLLIN, 0 };
+            int r = poll(&pf, 1, (int)left);
+            if (r < 0 && errno != EINTR) break;
+            came = r > 0;
+        }
+        if (!goes_on(p, WAITING, READING)) {
+            while (atomic_load(&p->state) == ENDING) sched_yield();
+            return false;
+        }
+        if (!came) return false;
+    } else if (!goes_on(p, ANSWERING, READING)) return false;
+    atomic_store(&p->since, now_ms());
+    atomic_store(&p->head, false);
+    return true;
+}
+
+/* Whether another request can follow; *status: as read_request gives it */
+static bool one_request(Conn *c, bool later, int *status) {
+    LynServer *srv = c->srv;
     Place *place = c->place;
     LynVal *req = NULL;
-    char stack[LYN_LAST_STACK];
-    lyn_server_last_stack(stack, sizeof(stack));
-    place->thread = pthread_self();
-    int status = goes_on(place, TAKEN, READING) ? read_request(c, &req) : 0;
+    bool stays = false;
+    *status = read_request(c, later, &req);
     if (req) atomic_store(&place->head, strcmp(lyn_obj_get_str(req, "method", ""), "HEAD") == 0);
-    if (status >= 0 && !goes_on(place, SENDING, status > 0 ? ANSWERING : ASKED)) {
+    if (*status >= 0 && !goes_on(place, SENDING, *status > 0 ? ANSWERING : ASKED)) {
         /* it has its answer: this process ends */
-    } else if (status > 0) {
-        send_error(c->fd, status);
-    } else if (status == 0) {
+    } else if (*status > 0) {
+        send_error(c->fd, *status);
+    } else if (*status == 0) {
         LynHttpResponse resp;
-        if (c->srv->app->life) c->srv->app->life->asked = true;
-        lyn_http_handle(c->srv->app, req, &resp);
+        if (srv->app->life) __atomic_store_n(&srv->app->life->asked, true, __ATOMIC_RELAXED); /* (many connections do) */
+        lyn_http_handle(srv->app, req, &resp);
         if (!goes_on(place, ASKED, resp.stream ? STREAMING : ANSWERING)) { /* the same, while it waited for its turn */ }
         else if (resp.stream) { keep_reserved(c, 0); run_stream(c, req, &resp); }
-        else send_response(c->fd, &resp, atomic_load(&place->head));
+        else { /* with every place taken, the others get a turn */
+            stays = c->more && ends_clearly(&resp) && atomic_load(&srv->running) && atomic_load(&srv->connections) < MAX_CONNECTIONS;
+            stays = send_response(c->fd, &resp, atomic_load(&place->head), stays ? srv->keep : 0) && stays;
+        }
         lyn_http_resp_free(&resp);
     }
     lyn_free(req);
     keep_reserved(c, 0);
-    if (atomic_load(&place->state) != CUT) atomic_store(&place->state, OVER);
-    if (status < 0) close(c->fd); else close_gently(c->fd);
+    return stays;
+}
+
+static void *connection_thread(void *arg) {
+    Conn *c = (Conn *)arg;
+    LynServer *srv = c->srv;
+    Place *place = c->place;
+    char stack[LYN_LAST_STACK];
+    lyn_server_last_stack(stack, sizeof(stack));
+    place->thread = pthread_self();
+    int status = 0;
+    bool goes = goes_on(place, TAKEN, READING), waited = false; /* waited: its last answer has arrived long ago */
+    for (bool later = false; goes; later = true) {
+        goes = one_request(c, later, &status);
+        if (goes) waited = !(goes = another(c));
+    }
+    int state = atomic_load(&place->state);
+    if (state != CUT && state != ENDED) atomic_store(&place->state, OVER);
+    if (status < 0 || waited) close(c->fd); else close_gently(c->fd);
     atomic_store(&place->state, FREE);
-    atomic_fetch_sub(&c->srv->connections, 1);
+    if (state != ENDED) atomic_fetch_sub(&srv->connections, 1);
+    lynbuf_free(&c->in);
     free(c);
+    atomic_fetch_sub(&srv->threads, 1);
     return NULL;
 }
 
@@ -641,12 +780,17 @@ static void *accept_loop(void *arg) {
         int fd = accept(srv->listen_fd, (struct sockaddr *)&cli, &clen);
         if (fd < 0) {
             /* out of file descriptors: wait for connections to end instead of spinning */
-            if (errno == EMFILE || errno == ENFILE) nap_ms(50);
+            if (errno == EMFILE || errno == ENFILE) nap_ms(make_room(srv) ? 1 : 50);
             continue;
         }
         fcntl(fd, F_SETFD, FD_CLOEXEC);
         fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
-        if (atomic_fetch_add(&srv->connections, 1) >= MAX_CONNECTIONS) {
+        int yes = 1;
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes)); /* or the next answer waits until this one is confirmed */
+        Place *place = srv->places, *behind = place + PLACES;
+        bool room = atomic_fetch_add(&srv->connections, 1) < MAX_CONNECTIONS || make_room(srv);
+        while (place < behind && atomic_load(&place->state) != FREE) place++;
+        if (!room || place == behind) {
             pthread_t one;
             if (atomic_fetch_add(&refusing, 1) >= MAX_REFUSING || pthread_create(&one, &at, refuse, (void *)(intptr_t)fd) != 0) {
                 atomic_fetch_sub(&refusing, 1);
@@ -660,7 +804,7 @@ static void *accept_loop(void *arg) {
         if (c) {
             c->srv = srv;
             c->fd = fd;
-            for (c->place = srv->places; atomic_load(&c->place->state) != FREE;) c->place++; /* (there are as many as connections) */
+            c->place = place;
             atomic_store(&c->place->fd, fd);
             atomic_store(&c->place->since, now_ms());
             atomic_store(&c->place->head, false);
@@ -668,11 +812,18 @@ static void *accept_loop(void *arg) {
             /* (a connection that is over already may come without an address: then it is nobody's, and stays "") */
             if (clen >= sizeof(cli) && cli.sin_family == AF_INET) inet_ntop(AF_INET, &cli.sin_addr, c->remote_ip, sizeof(c->remote_ip));
         }
-        if (!c || pthread_create(&th, &at, connection_thread, c) != 0) {
-            if (c) atomic_store(&c->place->state, FREE);
+        atomic_fetch_add(&srv->threads, 1);
+        bool started = c && pthread_create(&th, &at, connection_thread, c) == 0;
+        while (c && !started && make_room(srv)) { /* the system gives no more threads: one that waits gives its own */
+            nap_ms(5);
+            started = pthread_create(&th, &at, connection_thread, c) == 0;
+        }
+        if (!started) {
+            if (c) atomic_store(&place->state, FREE);
             close(fd);
             free(c);
             atomic_fetch_sub(&srv->connections, 1);
+            atomic_fetch_sub(&srv->threads, 1);
         }
     }
     pthread_attr_destroy(&at);
@@ -730,8 +881,21 @@ int lyn_server_listen(const char *host, int port, int *actual_port_out, char *er
 LynServer *lyn_server_start_fd(LynApp *app, int fd) {
     signal(SIGPIPE, SIG_IGN);
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+    struct rlimit files; /* (macOS gives 256, which connections that wait would use up) */
+    if (getrlimit(RLIMIT_NOFILE, &files) == 0 && files.rlim_cur < FILES) {
+        files.rlim_cur = files.rlim_max < FILES ? files.rlim_max : FILES;
+        setrlimit(RLIMIT_NOFILE, &files);
+    }
     LynServer *srv = (LynServer *)calloc(1, sizeof(LynServer));
     srv->app = app;
+    srv->keep = KEEP_SECONDS;
+    const char *set = lyn_env_get(&app->env, "LYN_KEEP_ALIVE_SECONDS", "");
+    if (*set) {
+        char *end;
+        long s = strtol(set, &end, 10);
+        if (*end || s < 0 || s > MOST_KEEP) fprintf(stderr, "[lyn] LYN_KEEP_ALIVE_SECONDS is \"%.40s\", and has to be a number of seconds from 0 to %d: %d counts\n", set, MOST_KEEP, KEEP_SECONDS);
+        else srv->keep = (int)s;
+    }
     srv->listen_fd = fd;
     atomic_store(&srv->running, true);
     g_serving = srv;
@@ -756,9 +920,12 @@ void lyn_server_wait(LynServer *srv) {
 void lyn_server_stop(LynServer *srv) {
     if (!srv) return;
     atomic_store(&srv->running, false);
-    pthread_join(srv->thread, NULL);
+    for (int round = 0; round < 2; round++) { /* the second is for those who began to wait meanwhile */
+        for (int i = 0; i < PLACES; i++) end_waiting(srv, &srv->places[i]);
+        if (round == 0) pthread_join(srv->thread, NULL);
+    }
     if (srv->owns_fd) close(srv->listen_fd);
     /* connections still use srv and the app: let them finish (none lives longer than its limits) */
-    for (int i = 0; i < 5000 && atomic_load(&srv->connections) > 0; i++) nap_ms(2);
-    if (atomic_load(&srv->connections) == 0) { g_serving = NULL; free(srv); }
+    for (int i = 0; i < 5000 && atomic_load(&srv->threads) > 0; i++) nap_ms(2);
+    if (atomic_load(&srv->threads) == 0) { g_serving = NULL; free(srv); }
 }

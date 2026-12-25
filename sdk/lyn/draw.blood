@@ -104,29 +104,30 @@ priv fn member<T: Wire>(mut to: str, name: str, v: T) {
     v.to_wire(mut to)
 }
 
-/// The mark of a component's own element, behind its tag's name
-pub fn Draw.root(mut d: Draw, state: bool) needs { Web } {
+/// The mark of a component's own element, behind its tag's name. A component that does nothing in the browser has none
+pub fn Draw.root(mut d: Draw, state: bool) needs { Web } { let s = d.own(state); d.out.push(s) }
+fn Draw.own(mut d: Draw, state: bool) -> str needs { Web } {
     let f = d.frames.len() - 1
+    let s: str = ""
     if d.frames[f].inner {
-        if !state { return }
-        let s: str = "{${d.frames[f].state}}"
-        d.out.push(" data-pe-s=\"")
-        escape(s, mut d.out)
-        d.out.push("\"")
-        return
+        if !state { return s }
+        s.push(" data-pe-s=\"")
+        escape("{${d.frames[f].state}}", mut s)
+        s.push("\"")
+        return s
     }
     let name = d.frames[f].name.clone()
     let id = Web.island(name)
+    if id == 0 { return s }
     d.frames[f].id = id
-    d.out.push(" data-pe-id=\"c$id\" data-pe-comp=\"$name\"")
+    " data-pe-id=\"c$id\" data-pe-comp=\"$name\""
 }
 /// A component without an element of its own around it
 pub fn Draw.wrap(mut d: Draw, state: bool) needs { Web } {
+    let s = d.own(state)
+    if s == "" { return }
+    d.out.push("<div style=\"display:contents\"$s>")
     let f = d.frames.len() - 1
-    if d.frames[f].inner && !state { return }
-    d.out.push("<div style=\"display:contents\"")
-    d.root(state)
-    d.out.push(">")
     d.frames[f].wrapped = true
 }
 pub fn Draw.el(mut d: Draw, n: u64) { if d.inner == 0 { d.out.push(" data-pe-e=\"$n\"") } }

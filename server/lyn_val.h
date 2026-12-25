@@ -126,6 +126,11 @@ void        lyn_obj_merge(LynVal *dst, const LynVal *src);
 LynVal *lyn_json_parse_ex(const char *json, size_t len, size_t max_bytes,
                           int max_depth, char *err_buf, size_t err_cap);
 LynVal *lyn_json_parse(const char *json, char *err_buf, size_t err_cap);
+/* What the app itself keeps as JSON (a job, a column, a session, a kept or shared value) isn't a visitor's text: only the memory
+ * limits its size. lyn_json_keeps: can lyn_json_own read v again? If not, that is said, with what v is, and it must not be kept */
+#define LYN_JSON_OWN_DEPTH 512
+LynVal *lyn_json_own(const char *json, char *err_buf, size_t err_cap);
+bool    lyn_json_keeps(const LynVal *v, const char *what);
 void    lyn_json_write(const LynVal *v, LynBuf *out, bool html_safe);
 char   *lyn_json_stringify(const LynVal *v);
 char   *lyn_json_stringify_safe(const LynVal *v);

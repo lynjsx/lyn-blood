@@ -1,5 +1,5 @@
 // Pages with values from their address, returns that depend on state, and answers of the server in markup
-import { app, serve, open, run, check, same, done } from './lib.mjs';
+import { app, ask, serve, open, run, check, same, done } from './lib.mjs';
 
 const dir = app('pages', {
   'ui/pages/teas/[id].lynb': `fn Tea(id: u64) -> Node {
@@ -117,4 +117,19 @@ await one('line', '    if n == 2 { return <p>2</p> }\n    Page.title("x")\n    r
 await one('name', '    let x = 1\n    if n == 2 { return <p>{x}</p> }\n    let x = 2\n    return <p>{x}</p>', /Index\.lynb:6.*name that isn't used above/);
 await one('markup', '    let part = <b>{n}</b>\n    return <p>{part}</p>', /Index\.lynb:4.*Markup in a let is drawn once/);
 await one('context', '    let x = context(n, 1)\n    return <p>{x}</p>', /Index\.lynb:4.*context\(\.\.\.\) takes a name/);
+// which component of a file is its page
+const which = app('which', {
+  'ui/pages/Half.lynb': 'fn Few(v: u64) -> Node { <i>few {v}</i> }\nfn Half() -> Node { <main>half <Few v={3} /></main> }\n',
+  'ui/pages/about-us.lynb': 'fn Us() -> Node { <i>us</i> }\nfn AboutUs() -> Node { <main>about <Us /></main> }\n',
+  'ui/pages/teas/[id].lynb': 'fn Leaf(n: u64) -> Node { <i>leaf {n}</i> }\nfn Tea(id: u64) -> Node { <main>tea <Leaf n={id} /></main> }\n',
+  'ui/pages/One.lynb': 'fn Other() -> Node { <p>the only one</p> }\n',
+});
+const w = await serve(which);
+const said = async at => (await ask(w, at)).text.replace(/<title>.*?<\/title>/s, '').replace(/<[^>]*>/g, '').trim();
+same([await said('/half'), await said('/about-us'), await said('/teas/4'), await said('/one')], ['half few 3', 'about us', 'tea leaf 4', 'the only one'], 'the page of a file is the component with its name, or the only one', w.log);
+w.stop();
+for (const [at, code, want] of [
+  ['ui/pages/Two.lynb', 'fn A() -> Node { <p>a</p> }\nfn B() -> Node { <p>b</p> }\n', /none has its name.*Two/],
+  ['ui/pages/[id].lynb', 'fn A() -> Node { <p>a</p> }\nfn B() -> Node { <p>b</p> }\n', /in the brackets/],
+]) { const r = await run(['check', app('which-wrong', { [at]: code })]); check(r.code !== 0 && want.test(r.out), `${at} with two others`, r.out); }
 done('pages');

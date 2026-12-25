@@ -305,7 +305,7 @@ LynVal *lyn_mesh_forward(LynReqCtx *rc, const char *function, const LynVal *anns
         /* Another one gets the call only when this one can't have begun with it: a payment isn't made twice */
         over = ok || (r.status == 0 && r.reached);
         if (ok) {
-            LynVal *a = lyn_json_parse_ex(r.body, r.len, 64 << 20, LYN_JSON_MAX_DEPTH, NULL, 0);
+            LynVal *a = lyn_json_parse_ex(r.body, r.len, 0, LYN_JSON_OWN_DEPTH, NULL, 0);
             if (a && lyn_obj_get_bool(a, "ok", false) && lyn_obj_has(a, "result")) { *status = 200; res = lyn_clone(lyn_obj_get(a, "result")); }
             else if (a && a->type == LYN_OBJ && r.status >= 400) {
                 const LynVal *fields = lyn_obj_get(a, "errors");
@@ -314,7 +314,8 @@ LynVal *lyn_mesh_forward(LynReqCtx *rc, const char *function, const LynVal *anns
                 rc->retry_after = atoi(lyn_obj_get_str(r.headers, "retry-after", "0"));
                 if (r.status == 422 && fields) { lyn_free(rc->err_fields); rc->err_fields = lyn_clone(fields); }
                 if (r.status == 401 && strcmp(err, UNSIGNED) == 0) { ok = false; *status = 502; snprintf(why, sizeof(why), "it doesn't believe this process: have both the same key, and is it LYN_SERVICE=%s there?", service); }
-            } else { ok = false; snprintf(why, sizeof(why), "it answered %d without JSON", r.status); }
+            } else if (r.status == 413) { ok = false; snprintf(why, sizeof(why), "a call takes 1 MB of values at most, and this one has %zu bytes", strlen(body)); }
+            else { ok = false; snprintf(why, sizeof(why), "it answered %d without JSON", r.status); }
             lyn_free(a);
         }
         lyn_http_reply_free(&r);
@@ -343,7 +344,7 @@ void lyn_mesh_answer(LynReqCtx *rc, LynHttpResponse *resp) {
     char err[512] = "A call is a POST";
     LynVal *c = strcmp(lyn_obj_get_str(rc->req, "method", ""), "POST") != 0 ? NULL :
                 lyn_mesh_check(rc->app, bearer && strncmp(bearer, "Bearer ", 7) == 0 ? bearer + 7 : NULL, text, len, &status, err, sizeof(err));
-    if (c && (!(body = lyn_json_parse_ex(text, len, LYN_JSON_MAX_SIZE, LYN_JSON_MAX_DEPTH, NULL, 0)) || body->type != LYN_OBJ)) { status = 400; snprintf(err, sizeof(err), "The call is no JSON"); }
+    if (c && (!(body = lyn_json_parse_ex(text, len, 0, LYN_JSON_OWN_DEPTH, NULL, 0)) /* it is signed: the app's own */ || body->type != LYN_OBJ)) { status = 400; snprintf(err, sizeof(err), "The call is no JSON"); }
     else if (c) {
         /* The caller has looked at who it is, and at its address */
         const LynVal *user = lyn_obj_get(c, "user");

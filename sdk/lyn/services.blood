@@ -142,6 +142,10 @@ pub fn Auth.can(permission: str) -> bool needs { Auth } { Auth.ask(43, one(permi
 pub fn Auth.hash(password: str) -> str needs { Auth } { text_of(Auth.ask(44, one(password))) }
 /// Takes as long without an account (hash "") as with one
 pub fn Auth.verify(password: str, hash: str) -> bool needs { Auth } { Auth.ask(45, two(password, hash)) == "true" }
+/// In a function with @boot: what there is to allow, and which role may do what. "orders.*" is all of a kind, "*" everything
+pub fn Auth.permission(name: str, group: str, about: str) needs { Auth } { let _ = Auth.ask(47, "${two("permission", name)},${two(group, about)}") }
+pub fn Auth.role(role: str, permission: str) needs { Auth } { let _ = Auth.ask(47, "${two("role", role)},${one(permission)}") }
+pub fn Auth.deny(role: str, permission: str) needs { Auth } { let _ = Auth.ask(47, "${two("deny", role)},${one(permission)}") }
 pub fn Auth.end_sessions(id: u64) needs { Auth } { let _ = Auth.ask(46, "$id") }
 
 /// ---- small things about one visitor, also without an account ----
