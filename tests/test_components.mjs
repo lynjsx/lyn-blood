@@ -107,4 +107,18 @@ fn Index() -> Node { let n = state(1); return <main>{n}<Pick pick={(v) => n = v}
 ` });
 const named = await run(['check', names]);
 check(named.code === 1 && /onPick/.test(named.out) && named.out.includes('Index.lynb:1'), 'the name of a handler begins with on', named.out);
+{ // <>..</> where the browser draws
+  const s = await serve(app('fragments', { 'ui/pages/Index.lynb': `fn Box(on: bool) -> Node { if !on { return <></> }; return <><b>one</b>two<><i>three</i></></> }
+fn Index() -> Node {
+    let on = state(true)
+    let n = state(1u64)
+    return <main><button onClick={() => on = !on}>x</button><Box on={on} />{if on { <p>a<>b{n}</><><u>c</u></></p> }}</main>
+}
+` }));
+  const p = await open(s, '/'), first = p.bare(p.find('main'));
+  await p.click('button'); const off = p.bare(p.find('main')); await p.click('button');
+  check(/<b>one<\/b>two<i>three<\/i>/.test(first) && /<p>ab1<u>c<\/u><\/p>/.test(first) && !/one|<p>/.test(off), 'fragments, drawn by the server and gone', `${first}\n${off}`);
+  same([p.bare(p.find('main')), p.errors], [first, []], 'and the same again from the browser');
+  p.close(); s.stop();
+}
 done('components');

@@ -200,7 +200,11 @@ fn Cx.part(mut cx: Cx, pr: Project, i: u64) -> str fails { Wrong } {
     let n = p.nodes[i]
     match n.k {
         .Words => "$$r.push(${js_text(p.texts[n.a])});"
-        .Elem => "$$r.push(${cx.element(pr, n)?});"
+        .Elem => {
+            // <>..</> has no element: what is in it stands there itself
+            if n.s == n.e { let out: str = ""; for j in 0..n.c { out.push(cx.part(pr, p.kids[n.b + j])?) }; return out }
+            "$$r.push(${cx.element(pr, n)?});"
+        }
         .If => {
             let was = cx.cap
             let c = cx.condition(pr, n.a)?
@@ -397,7 +401,7 @@ fn Cx.element(mut cx: Cx, pr: Project, n: Node) -> str fails { Wrong } {
     out.push(if some { list } else { "null" })
     if n.c == 0 { out.push(")"); return out }
     let plain = true
-    for j in 0..n.c { let k = p.nodes[p.kids[n.b + j]].k; if !(k is .Words || k is .Elem) { plain = false } }
+    for j in 0..n.c { let k = p.nodes[p.kids[n.b + j]]; if !(k.k is .Words || (k.k is .Elem && k.s != k.e)) { plain = false } }
     if plain {
         for j in 0..n.c { let k = p.nodes[p.kids[n.b + j]]; out.push(","); if k.k is .Words { out.push(js_text(p.texts[k.a])) } else { out.push(cx.element(pr, k)?) } }
         out.push(")")

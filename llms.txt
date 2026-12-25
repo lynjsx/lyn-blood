@@ -1,0 +1,95 @@
+# Lyn for Blood
+
+> Web pages with state, written in Blood 0.0.23: markup inside of Blood functions, handlers beside it, server functions called like any other. Files end in `.lynb` (or `.lblood`), the command is `lynb`. Version 0.1.0, incubating: not released, not security-reviewed.
+
+Read this whole file before you write an app. Every snippet here is compiled by the tests.
+
+## A page
+
+`ui/pages/Teas.lynb` is the address `/teas`. The page is the component with the file's name.
+
+```blood ui/pages/Teas.lynb
+struct Tea { id: u64, name: str, packs: u64 }
+
+fn teas() -> Vec<Tea> { Db.all("SELECT id, name, packs FROM teas ORDER BY name", ()) }
+
+@auth
+fn take(id: u64, packs: u64) -> Vec<Tea> fails { Refused } {
+    if packs == 0 { fail Refused { text: "How many?" } }
+    let done = Db.run("UPDATE teas SET packs = packs - ? WHERE id = ? AND packs >= ?", (packs, id, packs))
+    if done.changes == 0 { fail Refused { text: "Not enough left", status: 409 } }
+    teas()
+}
+
+fn Teas(search: str = "") -> Node {
+    Page.title("Teas")
+    let list = state(teas())
+    let word = state(search)
+    let packs = state(1u64)
+    let problem = state("")
+
+    return (
+        <main>
+            <input value={word} onInput={(e) => word = e.target.value} placeholder="Search" />
+            <input type="number" value={packs} onInput={(e) => packs = std.text.parse_u64(e.target.value) catch { _ => 0 }} />
+            <ul>
+                {for t in list {
+                    if t.name.contains(word) {
+                        <li key={t.id}>
+                            {t.name}: {t.packs}
+                            <button disabled={t.packs == 0} onClick={() => {
+                                problem = ""
+                                list = take(t.id, packs) catch { Refused { text, .. } => { problem = text; return } }
+                            }}>Take</button>
+                        </li>
+                    }
+                }}
+            </ul>
+            {if problem != "" { <p role="alert">{problem}</p> }}
+        </main>
+    )
+}
+```
+
+## Rules
+
+- A component is a function that begins with a capital and gives `Node`. Every other function is ordinary Blood.
+- `let x = state(first)` stands at the top of a component. `x` reads as a plain value; handlers change it: `x += 1`, `list.push(y)`, `list[i].name = "a"`. Write the type when the first value doesn't say it: `let l: Vec<Tea> = state([])`, `state(0u64)`.
+- The body runs once, on the server. A `let` made of state follows it. No other line may depend on state.
+- A handler is `() => expression`, `() => { lines }` or `(e) => ...`. `onSubmit` needs `e.preventDefault()`.
+- A handler that calls a function of the app asks the server. Then, and only then, that function can be called over HTTP: check rights and values inside of it, and set `@auth`, `@auth("role")`, `@permission("key")` or `@rate_limit("10/60s")` above it.
+- Markup: `{x}`, `{if a { .. } else { .. }}`, `{for x in list { <li key={x.id}>..</li> }}`, `{match m { .A => <p/>, .B => <b/> }}`. `true` and `false` aren't shown. No `&&` or `map` for markup.
+- A list that a handler changes by place goes `for i in 0..list.len()`.
+- Components take values, `children: Node`, and handlers: `onPick: u64 -> ()`, given as `onPick={(id) => chosen = id}`. One of another folder is written with its namespace: `<ui.components.Card>`.
+- Namespaces are folders: `app/shop/orders.lynb` is `app.shop`; call `app.shop.place(..)`.
+
+## Services, in `.lynb` files
+
+- `Db.all(sql, args)`, `Db.first`, `Db.value<T>`, `Db.run` (gives `changes`, `id`), `Db.begin/commit/rollback`. Args: `()`, one value, or `(a, b)`. Rows become structs by column names; NULL needs `Option`.
+- `Page.title/description/stylesheet/status/not_found/redirect`; `Page.go(to)` in handlers. `Request.query/param/header/path/method/ip`.
+- `Auth.user<T>()`, `Auth.login(id)`, `Auth.logout()`, `Auth.hash`, `Auth.verify`, `Auth.can`, `Auth.signed_in`; `Session.get<T>/set/remove`; `Cache.get<T>/set/remove/increment`; `Mail.send(to, subject, text)`; `Storage.put/get/remove/url`; `Queue.add(job, value)` with `@job("name")`; `@schedule("0 7 * * *")`; `Live.allow` in `@boot`, `Live.send`, and `live(channel, f(x))` in a component; `Log.write`; `Env.get`.
+- `fails { Refused }` with `fail Refused { text: "..", status: 409 }` tells the visitor what is wrong.
+- `@route("GET", "/api/teas/{id}")` makes an endpoint, JSON in and out. Without a guard it is open to everybody.
+
+## Commands
+
+```bash
+lynb new my-app
+lynb migrate my-app
+lynb serve my-app
+lynb check my-app
+lynb test my-app
+```
+
+`lynb check` names every mistake with file and line. Run it after each change.
+
+## Guides
+
+- [Getting started](docs/getting-started.md)
+- [Components](docs/components.md)
+- [Pages](docs/pages.md)
+- [Server functions](docs/server-functions.md)
+- [Services](docs/services.md)
+- [Testing](docs/testing.md)
+- [Commands and settings](docs/cli.md)
+- [Limits](docs/limits.md)

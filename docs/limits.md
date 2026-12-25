@@ -1,0 +1,49 @@
+# Limits
+
+Lyn for Blood is version 0.1.0: **incubating, not released, not security-reviewed, and everything may change**. It needs exactly **Blood 0.0.23**, itself an early preview, whose makers say that it isn't ready for production.
+
+It was only tried on macOS with Apple silicon. It is written for Linux, too, and nobody has tried that yet. Windows doesn't work.
+
+## Not there
+
+- `call` with its states for a request on its way, middleware, gates ("their own orders"), migrations written in Blood
+- signing in with others, second factors, uploads of files
+- a query builder and models: the database speaks SQL here
+- PostgreSQL and MySQL: the server knows them, but nobody has tried them from Blood
+- a kit of components, a graph in Studio, tests that open a page
+- TLS and HTTP/2: use a web server in front
+
+## In components
+
+- `state`, `context` and `live` stand at the top of a component.
+- `context` and `live` don't work yet in a component that the browser draws, one in a list that is a state for example. Read them in the component around it, and pass the value on.
+- A return that depends on state needs a return with markup behind it.
+- Markup in a `let` is drawn once, on the server: it can't depend on state or have handlers.
+- The answer of a function that runs on the server can be shown (`{f(x)}`) and gone through (`for y in f(x)`), but not computed with (`f(x) + 1`). Put that into the function.
+- `live` asks a function that never fails.
+
+## In the browser
+
+These run on the server only, and the compiler says so where you use them in a handler:
+
+- the services, `std` other than `std.text.parse_u64`, `std.text.parse_i64`, `std.num.parse_f64`
+- methods of your own types, generic functions, `sort_by`, bytes
+- `return`, `break` and `continue` inside of a value, `catch` in the middle of a line
+
+
+## On the server
+
+| | |
+| --- | --- |
+| Requests | an app runs one at a time in each process, so a slow query makes the others wait |
+| Connections at the same time | 256 |
+| A request | 1 MB |
+| Time for one request | 30 seconds (`LYN_TIMEOUT`) |
+| Sessions | 12 hours without a visit, 7 days at most |
+
+- Limits of `@rate_limit`, live channels and the cache belong to one server.
+- A call that waits in a function of the operating system isn't stopped by the time limit, only one that computes. See [the security policy](../SECURITY.md).
+
+## Building
+
+The first build of an app takes a few seconds, each change about a second. Blood's compiler has to be there; an app from `lynb build` runs without it.
