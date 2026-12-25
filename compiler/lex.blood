@@ -1,0 +1,128 @@
+namespace lynbc
+
+/// What a token is. Everything that is no name, number or text is a `Punct` with its characters.
+@derive(Copy, Eq, Show)
+pub enum Tk { Name, Int, Float, Text, Char, Punct, End }
+
+/// A token: the bytes from `at` to `end` of the source; `line`: a new line begins before it; `gap`: there is space before it.
+@derive(Copy)
+pub struct Tok { k: Tk, at: u64, end: u64, line: bool, gap: bool }
+
+/// Something wrong at a place of a source file.
+pub struct Problem { file: u64, at: u64, end: u64, code: str, text: str }
+
+/// The parser and the checks stop at the first mistake of a function with this.
+pub struct Wrong { at: u64, end: u64, text: str }
+
+pub fn byte_at(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
+
+pub fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+pub fn is_upper(c: u8) -> bool { c >= 'A' && c <= 'Z' }
+pub fn is_lower(c: u8) -> bool { c >= 'a' && c <= 'z' }
+pub fn is_word(c: u8) -> bool { is_digit(c) || is_upper(c) || is_lower(c) || c == '_' }
+pub fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+/// Where the text that begins at `at` (at its quote) ends. A `${...}` in it may hold texts of its own.
+pub fn text_end(s: str, at: u64) -> u64 fails { Wrong } {
+    let n = s.len()
+    if at + 2 < n && s.byte(at + 1) == '"' && s.byte(at + 2) == '"' {
+        let i = at + 3
+        while i < n {
+            if s.byte(i) == '"' && byte_at(s, i + 1) == '"' && byte_at(s, i + 2) == '"' { return i + 3 }
+            if s.byte(i) == '$' && byte_at(s, i + 1) == '{' { i = hole_end(s, i + 1)? } else { i += 1 }
+        }
+        fail Wrong { at, end: at + 3, text: "This text has no end: \"\"\" is missing" }
+    }
+    let i = at + 1
+    while i < n {
+        let c = s.byte(i)
+        if c == '"' { return i + 1 }
+        if c == '\\' { i += 2 }
+        else if c == '$' && byte_at(s, i + 1) == '{' { i = hole_end(s, i + 1)? }
+        else { i += 1 }
+    }
+    fail Wrong { at, end: at + 1, text: "This text has no end: a \" is missing" }
+}
+
+/// From the `{` of a `${` to after its `}`
+pub fn hole_end(s: str, at: u64) -> u64 fails { Wrong } {
+    let depth: u64 = 0
+    let i = at
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '"' { i = text_end(s, i)?; continue }
+        if c == '\'' { i = char_end(s, i); continue }
+        if c == '{' { depth += 1 }
+        if c == '}' { depth -= 1; if depth == 0 { return i + 1 } }
+        i += 1
+    }
+    fail Wrong { at, end: at + 1, text: "This { has no }" }
+}
+
+/// 'x', '\n', '\''; a quote alone ends at once
+pub fn char_end(s: str, at: u64) -> u64 {
+    let i = at + 1
+    if byte_at(s, i) == '\\' { i += 2 } else { i += 1 }
+    while i < s.len() && i < at + 12 && s.byte(i) != '\'' && s.byte(i) != '\n' { i += 1 }
+    if byte_at(s, i) == '\'' { i + 1 } else { at + 1 }
+}
+
+priv const THREE: [str; 5] = ["..=", "<<=", ">>=", "...", "?.."]
+priv const TWO: [str; 21] = ["=>", "->", "==", "!=", "<=", ">=", "&&", "||", "??", "..", "+=", "-=", "*=", "/=", "%=", "|=", "&=", "^=", "<<", "//", "::"]
+
+/// The next token from `from` on. In markup the parser goes back to characters, so nothing is read ahead of need.
+pub fn next_token(s: str, from: u64) -> Tok fails { Wrong } {
+    let i = from
+    let line = false
+    let n = s.len()
+    while i < n {
+        let c = s.byte(i)
+        if c == '\n' { line = true; i += 1 }
+        else if is_space(c) { i += 1 }
+        else if c == '/' && byte_at(s, i + 1) == '/' { while i < n && s.byte(i) != '\n' { i += 1 } }
+        else { break }
+    }
+    let gap = i > from
+    if i >= n { return Tok { k: .End, at: n, end: n, line, gap } }
+    let at = i
+    let c = s.byte(i)
+    if is_digit(c) {
+        let k = Tk.Int
+        if c == '0' && (byte_at(s, i + 1) == 'x' || byte_at(s, i + 1) == 'b' || byte_at(s, i + 1) == 'o') { i += 2; while is_word(byte_at(s, i)) { i += 1 } }
+        else {
+            while is_digit(byte_at(s, i)) || byte_at(s, i) == '_' { i += 1 }
+            if byte_at(s, i) == '.' && is_digit(byte_at(s, i + 1)) { k = .Float; i += 1; while is_digit(byte_at(s, i)) || byte_at(s, i) == '_' { i += 1 } }
+            if byte_at(s, i) == 'e' && (is_digit(byte_at(s, i + 1)) || (byte_at(s, i + 1) == '-' && is_digit(byte_at(s, i + 2)))) { k = .Float; i += 2; while is_digit(byte_at(s, i)) { i += 1 } }
+            while is_word(byte_at(s, i)) { i += 1 } // 5u64
+        }
+        return Tok { k, at, end: i, line, gap }
+    }
+    if c == 'r' && (byte_at(s, i + 1) == '"' || (byte_at(s, i + 1) == '#' && (byte_at(s, i + 2) == '"' || byte_at(s, i + 2) == '#'))) { return raw_text(s, i, line, gap)? }
+    if is_word(c) || c >= 128 {
+        while is_word(byte_at(s, i)) || byte_at(s, i) >= 128 { i += 1 }
+        if s[at..i] == "r" && byte_at(s, i) == '#' { i += 1; while is_word(byte_at(s, i)) { i += 1 } }
+        if i == at + 1 && (c == 'b' || c == 'c') && byte_at(s, i) == '"' { return Tok { k: .Text, at, end: text_end(s, i)?, line, gap } }
+        return Tok { k: .Name, at, end: i, line, gap }
+    }
+    if c == '"' { return Tok { k: .Text, at, end: text_end(s, i)?, line, gap } }
+    if c == '\'' { return Tok { k: .Char, at, end: char_end(s, i), line, gap } }
+    for p in THREE { if s[at..].starts_with(p) { return Tok { k: .Punct, at, end: at + 3, line, gap } } }
+    for p in TWO { if s[at..].starts_with(p) { return Tok { k: .Punct, at, end: at + 2, line, gap } } }
+    Tok { k: .Punct, at, end: at + 1, line, gap }
+}
+
+priv fn raw_text(s: str, at: u64, line: bool, gap: bool) -> Tok fails { Wrong } {
+    let i = at + 1
+    let marks: u64 = 0
+    while byte_at(s, i) == '#' { marks += 1; i += 1 }
+    i += 1
+    while i < s.len() {
+        if s.byte(i) == '"' {
+            let k: u64 = 0
+            while k < marks && byte_at(s, i + 1 + k) == '#' { k += 1 }
+            if k == marks { return Tok { k: .Text, at, end: i + 1 + marks, line, gap } }
+        }
+        i += 1
+    }
+    fail Wrong { at, end: at + 2, text: "This text has no end" }
+}

@@ -1,0 +1,50 @@
+namespace lynbc
+
+/// The tree as text, for tests
+fn show(p: Parser, i: u64) -> str {
+    let n = p.nodes[i]
+    if n.k is .Words { return "'${p.texts[n.a]}'" }
+    if n.k is .Name || n.k is .Int || n.k is .Bool || n.k is .Float || n.k is .Char || n.k is .PName { return p.text(n) }
+    let out = "(${n.k}".replace("K.", "")
+    if n.e > n.s { out.push(" ${p.src[n.s..n.e]}") }
+    if !(n.k is .Elem) { for x in [n.a, n.b, n.c] { if x != 0 { out.push(" ${show(p, x)}") } } }
+    for j in 0..n.n { out.push(" ${show(p, p.kid(n, j))}") }
+    if n.k is .Elem { out.push(" |"); for j in 0..n.c { out.push(" ${show(p, p.kids[n.b + j])}") } }
+    out.push(")")
+    out
+}
+fn tree(s: str) -> str fails { Wrong } {
+    let p = Parser.new(s)
+    p.go(0)?
+    let a = p.statement()?
+    if !(p.t.k is .End) { fail p.wrong("more") }
+    show(p, a)
+}
+fn says(s: str) -> str { tree(s) catch { Wrong { text, at, .. } => "$at: $text" } }
+
+test "operators" {
+    assert says("a + b * 2 == c && !d || e") == "(Binary || (Binary && (Binary == (Binary + a (Binary * b 2)) c) (Unary ! d)) e)"
+    assert says("x.y(1, n: 2)[3]?.z ?? 4") == "(OrElse ?? (Field z (Question (Index (Call (Field y x) 1 (Label n 2)) 3))) 4)"
+    assert says("a >> 2 > 1") == "(Binary > (Binary >> a 2) 1)"
+    assert says("s[1..n]") == "(Slice s 1 n)"
+}
+test "if, match, closures, structs" {
+    assert says("let a = if q > 1 { \"x\" } else { \"y$$q\" }") == "(Let a (If (Binary > q 1) (Block (Text 'x')) (Block (Text 'y' q))))"
+    assert says("match o { .Some(v) => v, _ => 0 }") == "(Match o (Arm (PVariant Some v) v) (Arm (PAny) 0))"
+    assert says("xs.filter { x => x.ok }.len()") == "(Call (Field len (Call (Field filter xs) (Closure (Block (Field ok x)) (Param x)))))"
+    assert says("Row { a: 1, ..old }") == "(Struct Row old (Label a 1))"
+    assert says("for x in xs { f(x) }") == "(For xs x (Block (Call f x)))"
+}
+test "markup" {
+    assert says("<b class=\"a &amp; b\" id={x}>\n  Hi {name}\n  <br/>\n you</b>") == "(Elem b (Attr class 'a & b') (Attr id x) | 'Hi ' name (Elem br |) 'you')"
+    assert says("<a onClick={() => q += 1}>+</a>") == "(Elem a (Attr onClick (Arrow (Assign += q 1))) | '+')"
+    assert says("<a onInput={(e) => q = e.target.value} />") == "(Elem a (Attr onInput (Arrow (Assign = q (Field value (Field target e))) (Param e))) |)"
+    assert says("<p>{if a { <i>x</i> }}{for t in f() { <li key={t.id}>{t.n}</li> }}</p>") == "(Elem p | (If a (Block (Elem i | 'x'))) (For (Call f) t (Block (Elem li (Attr key (Field id t)) | (Field n t)))))"
+    assert says("a < b") == "(Binary < a b)"
+}
+test "mistakes have a place" {
+    assert says("<p><b>x</p>") == "7: </p> closes nothing: <b> is open"
+    assert says("<p>x") == "0: <p> has no </p>"
+    assert says("f(1") == "3: ) is expected here after the arguments"
+    assert says("<p>&foo;</p>") == "3: Lyn doesn't know &foo;. Write the character itself"
+}

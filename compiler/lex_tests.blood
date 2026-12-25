@@ -1,0 +1,23 @@
+namespace lynbc
+priv fn all(s: str) -> str fails { Wrong } {
+    let out: str = ""
+    let i: u64 = 0
+    while true {
+        let t = next_token(s, i)?
+        if t.k is .End { break }
+        if t.line { out.push("/") }
+        out.push(s[t.at..t.end])
+        out.push(" ")
+        i = t.end
+    }
+    out
+}
+test "tokens" {
+    let src: str = r##"let x: u64 = 5u64 // no
+  a+="q ${f("}")} $n" 'x' 1..=2 é >= r#"a"b"#"##
+    assert all(src)? == r##"let x : u64 = 5u64 /a += "q ${f("}")} $n" 'x' 1 ..= 2 é >= r#"a"b"# "##
+}
+test "a text without an end" {
+    let r = try next_token("  \"abc", 0)
+    assert r.is_err()
+}
