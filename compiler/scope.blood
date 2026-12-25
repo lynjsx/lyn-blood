@@ -510,6 +510,7 @@ fn Cx.call_type(cx: Cx, pr: Project, n: Node) -> str {
     if has(["is_empty", "contains", "starts_with", "ends_with", "is_some", "is_none", "any", "all"], m) { return "bool" }
     if m.starts_with("to_") { let t = m[3..].clone(); if is_int(t) || t == "f64" { return t } }
     if has(["to_str", "trim", "to_upper", "to_lower", "to_ascii_upper", "to_ascii_lower", "replace", "repeat"], m) { return "str" }
+    if m == "cmp" { return "Ordering" }
     if m == "clone" || m == "abs" || m == "min" || m == "max" { return of }
     if m == "split" || m == "lines" { return "Vec<str>" }
     if is_vec(of) {

@@ -222,6 +222,6 @@ fn Leak() -> Node {
 
 ## Blood in the browser
 
-Handlers, and what follows state, can use: arithmetic on every whole-number type and `f64` with Blood's limits (what overflows on the server ends the handler, too), texts and `${..}`, structs, enums, tuples, `Option`, `Vec`, `if`, `match`, `for`, `while`, `let`, `catch` and `?`, your own functions where markup calls them, and methods of your own types, `tea.price_of(3)`. (A function that a handler calls runs on the server. A method runs where it is called, so its code is in the page.)
+Handlers, and what follows state, can use: arithmetic on every whole-number type and `f64` with Blood's limits (what overflows on the server ends the handler, too), texts and `${..}`, structs, enums, tuples, `Option`, `Vec` with `map`, `filter`, `sort_by_key` and its like, `if`, `match`, `for`, `while`, `let`, `catch` and `?`, your own functions where markup calls them, and methods of your own types, `tea.price_of(3)`. (A function that a handler calls runs on the server. A method runs where it is called, so its code is in the page.)
 
 `std.num.min` and `max`, `std.text.ascii_lower_str` (for a search that doesn't mind capitals) and `ascii_upper_str`, and the readers of numbers such as `std.num.parse_u64` work there, too. What isn't there yet, `Map` for example, is a mistake that says so, with the line. Then a function of the server can do it: call it in a handler, and keep the answer in a state.

@@ -358,6 +358,10 @@ fn Cx.call(mut cx: Cx, pr: Project, i: u64, n: Node) -> str fails { Wrong } {
     if of == "" { fail wrong_at(n, "Lyn can't tell the type of ${n_text(p.src[p.nodes[f.a].at..p.nodes[f.a].end].clone())}. Write it at the let or parameter it comes from") }
     let first: str = if l.len() > 0 { l[0].clone() } else { "" }
     if m == "clone" && l.len() == 0 { return a }
+    if m == "cmp" && l.len() == 1 {
+        if of == "str" { return "$$b.cmp($a,$first)" }
+        if is_int(of) || of == "#int" { return "$$b.order($a,$first)" }
+    }
     if of == "str" {
         if m == "len" { return "$$b.len($a)" }
         if m == "is_empty" { return "($a===\"\")" }
@@ -779,13 +783,22 @@ fn Cx.change(mut cx: Cx, pr: Project, n: Node) -> Option<str> fails { Wrong } {
     if !(f.k is .Field) || cx.callee(pr, n) is .Some(_) { return .None }
     let m = p.src[f.s..f.e].clone()
     let of = cx.ty(pr, f.a)
-    if !(is_vec(of) && has(["push", "clear", "remove", "swap_remove", "insert", "pop", "truncate", "reverse", "sort"], m)) && !(of == "str" && (m == "push" || m == "clear")) { return .None }
+    if !(is_vec(of) && has(["push", "clear", "remove", "swap_remove", "insert", "pop", "truncate", "reverse", "sort", "sort_by", "sort_by_key"], m)) && !(of == "str" && (m == "push" || m == "clear")) { return .None }
     if m == "sort" && !(is_int(elem_of(of)) || elem_of(of) == "str") { fail wrong_at(n, "The browser's code sorts lists of text and whole numbers; this is a $of. Sort it in a function of the server") }
     let at = cx.place(pr, f.a)?
     let old = cx.js(pr, f.a)?
     let l: Vec<str> = [old]
     for j in 0..n.n { l.push(cx.js(pr, p.kids[n.list + j])?) }
     if m == "sort" { l.push(if is_int(elem_of(of)) { "true" } else { "false" }) }
+    if m == "sort_by" || m == "sort_by_key" {
+        let c = if n.b != 0 { n.b } else if n.n == 1 { p.kids[n.list] } else { 0 }
+        if !(p.nodes[c].k is .Closure) { fail wrong_at(n, "Write how the list is sorted right here: teas.sort_by_key { t => t.price }") }
+        let key = cx.settled(pr, p.nodes[c].a)
+        if m == "sort_by" && key != "Ordering" { fail wrong_at(n, "In the browser sort_by compares with cmp: teas.sort_by { a, b => b.price.cmp(a.price) }") }
+        if m == "sort_by_key" && !is_int(key) && key != "str" { fail wrong_at(n, "The browser's code sorts by texts and whole numbers. Write the type where the value comes from, or sort in a function of the server") }
+        if n.b != 0 { l.push(cx.js(pr, n.b)?) }
+        if m == "sort_by_key" { l.push(if is_int(key) { "true" } else { "false" }) }
+    }
     if of == "str" { return .Some(cx.put(at.0, at.1, if m == "clear" { "\"\"" } else { "(${std.text.join(l, "+")})" })) }
     .Some(cx.put(at.0, at.1, "$$b.$m(${std.text.join(l, ",")})"))
 }

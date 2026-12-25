@@ -107,7 +107,10 @@
 
     // ---- lists and values: none is changed, each change makes a new one ----
     at(a, i) { return a[at(a, i)]; },
-    sort(a, whole) { return a.slice().sort((x, y) => whole ? ($b.lt(x, y) ? -1 : $b.lt(y, x) ? 1 : 0) : $b.cmp(x, y)); },
+    sort(a, whole) { return a.slice().sort(whole ? $b.order : $b.cmp); },
+    order(x, y) { return $b.lt(x, y) ? -1 : $b.lt(y, x) ? 1 : 0; },
+    sort_by(a, f) { return a.slice().sort(f); },
+    sort_by_key(a, f, whole) { const c = whole ? $b.order : $b.cmp; return a.map((x) => [f(x), x]).sort((x, y) => c(x[0], y[0])).map((x) => x[1]); },
     get(a, i) { return num(i) && i >= 0 && i < a.length ? a[i] : null; },
     part(a, lo, hi) { if (hi === undefined) hi = a.length; if (!(num(lo) && num(hi)) || lo < 0 || hi < lo || hi > a.length) fail("Slice out of bounds: " + lo + ".." + hi + " of " + a.length); return a.slice(lo, hi); },
     many(x, n) { return new Array(n).fill(x); },

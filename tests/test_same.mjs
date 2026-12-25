@@ -44,6 +44,9 @@ const PIECES = [
   'let p = Point { x: 3, y: Some2 { z: 2.5 } }; out = "${p.sum(4)} ${Point.sum(p, 2)} ${p.at(9)}"',
   'let p = Point { x: 3, y: Some2 { z: 2.5 } }; out = "${p.sum(18446744073709551615)}"',
   'let s: Shape = .Box { w: 2, h: 3 }; let l: Vec<Shape> = [s, .Dot]; for x in l { out.push("${x.area()} ") }',
+  ...['l.sort_by_key { p => p.x }', 'l.sort_by_key({ p => p.name(7) })', 'l.sort_by { a, b => b.x.cmp(a.x) }', 'l.sort_by { a, b => if a.x % 2 == b.x % 2 { a.x.cmp(b.x) } else { (a.x % 2).cmp(b.x % 2) } }', 'l.sort_by { a, b => a.name(5).cmp(b.name(5)) }']
+    .map(how => `let l: Vec<Point> = []; for x in [9007199254740993u64, 4, 12, 9007199254740992, 7, 11, 4] { l.push(Point { x, y: Some2 { z: l.len().to_f64() } }) }; ${how}; for p in l { out.push("\${p.x} \${p.y.z},") }`),
+  'let l: Vec<(u64, str)> = [(1, "é"), (2, "z"), (3, "Z"), (4, "z"), (5, "")]; l.sort_by_key { t => t.1 }; let m = l.map { t => t.1 }; for t in l { out.push("${t.0}") }; for x in m { out.push(x) }',
   'let a = 5u64; a -= 6; out = "$a"',
   'let a = 7i64; out = "${a / 2} ${-a / 2} ${a % 3} ${-a % 3}"',
 ];
@@ -73,6 +76,7 @@ const count = v => `<input id="${v}" onInput={(e) => ${v} = e.target.value.len()
 const s = await serve(app('same', { 'ui/pages/Index.lynb': `struct Some2 { z: f64 }
 struct Point { x: u64, y: Some2 }
 fn Point.sum(p: Point, k: u64) -> u64 { p.x * k + 1 }
+fn Point.name(p: Point, k: u64) -> str { "n\${p.x % k}" }
 fn Point.at(p: Point, x: u64) -> str { let q = p.clone(); q.x = x; "\${q.x} \${p.x}" }
 fn Shape.area(s: Shape) -> u64 { match s { .Dot => 0, .Box { w, h } => w * h, .Named(_, k) => k } }
 enum Shape { Dot, Box { w: u64, h: u64 }, Named(str, u64) }
@@ -115,6 +119,8 @@ for (const [ty, values, ops] of ALL) {
   while (waiting.length) await Promise.all(waiting.splice(0, 40).map(async ([what, here, args]) => compare(what, here, await ask(`${space}s_${ty}`, args))));
 }
 for (let k = 0; k < PIECES.length; k++) compare(PIECES[k], await press(`#here${k}`), await ask(`${space}piece${k}`, []));
+const last = PIECES.length - 3;
+check(await ask(`${space}piece${last}`, []) === '53241Zzzé', 'a list sorted by its texts');
 check(compared > 9000, `${compared} results compared`);
 check(!wrong.length, 'all of them are the same on both sides', `${wrong.length} differ:\n${wrong.slice(0, 45).join('\n')}`);
 p.close();

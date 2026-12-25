@@ -28,7 +28,7 @@ These run on the server only, and the compiler says so where you use them in a h
 
 - the services, and `std` other than the readers of numbers (`std.num.parse_u64`, `parse_i64`, `parse_f64`), `std.num.min` and `max`, `std.text.ascii_lower_str` and `ascii_upper_str`
 - `Map`, which can't travel between the two either
-- methods of your own types that change their value, fail or use a service; generic functions, `sort_by`, bytes
+- methods of your own types that change their value, fail or use a service; generic functions, bytes; `sort_by_key` by something other than a text or a whole number
 - `return`, `break` and `continue` inside of a value, `catch` in the middle of a line
 
 

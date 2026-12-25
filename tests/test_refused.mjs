@@ -36,6 +36,7 @@ const cases = [
   ['{ let i: i64 = count }', /./],
   ['u.name = "x"', /value of the server/],
   ['{ let x = u }', /password would go to the browser/],
+  ['{ let l = [1.5, 0.5]; l.sort_by_key { x => x } }', /texts and whole numbers/],
   ['count = std.time.now()', /matter of the server|know/],
 ];
 let i = 0;
