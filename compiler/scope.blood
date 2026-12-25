@@ -199,7 +199,6 @@ fn Cx.walk(mut cx: Cx, pr: Project, i: u64, end: u64) fails { Wrong } {
                         if d is .None { fail wrong_at(c, how) }
                         let g = pr.decls[d ?? 0]
                         if !(g.k is .Fn) || g.comp || g.generic || g.name.contains(".") { fail wrong_at(c, how) }
-                        if cx.browser { fail wrong_at(c, "call(...) in a component that the browser draws isn't there yet: use it in the component around it and pass the value on") }
                         if c.n == 1 && first_of(g.ret) == "" { fail wrong_at(c, "Write what $name.data is before the first answer, a ${g.ret}: call(${g.name}, ...)") }
                         cx.runs.push((n.end, d ?? 0))
                         cx.bind(name, V.State, n.end, end, "lyn.Call<${g.ret}>", if c.n == 2 { p.kids[c.list + 1] } else { 0 }, true)
@@ -211,7 +210,6 @@ fn Cx.walk(mut cx: Cx, pr: Project, i: u64, end: u64) fails { Wrong } {
                         if shared {
                             let key: str = if c.n == 2 { cx.source(pr, p.kids[c.list]) } else { "" }
                             if key.len() < 3 || !key.starts_with("\"") || key.contains("$$") || key.contains("\\") { fail wrong_at(c, "context(...) takes a name and the first value: context(\"cart\", 0)") }
-                            if cx.browser { fail wrong_at(c, "context(...) in a component that the browser draws isn't there yet: read it in the component around it and pass it on") }
                             cx.contexts.push((name.clone(), key[1..(key.len() - 1)].clone()))
                         }
                         let first = p.kids[c.list + c.n - 1]
@@ -302,7 +300,10 @@ fn Cx.closure_types(cx: Cx, pr: Project, i: u64, call: u64) -> Vec<str> {
     let p = pr.files[cx.file].p
     if !(p.nodes[i].k is .Closure) || call >= p.nodes.len() { return [] }
     let c = p.nodes[call]
-    if !(c.k is .Call) || c.b != i { return [] }
+    if !(c.k is .Call) { return [] }
+    let given = c.b == i // xs.map { x => .. }, or xs.map({ x => .. })
+    for j in 0..c.n { if p.kids[c.list + j] == i { given = true } }
+    if !given { return [] }
     let f = p.nodes[c.a]
     if !(f.k is .Field) { return [] }
     let of = cx.ty(pr, f.a)

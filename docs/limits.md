@@ -16,7 +16,7 @@ It was only tried on macOS with Apple silicon. It is written for Linux, too, and
 ## In components
 
 - `state`, `context`, `call` and `live` stand at the top of a component.
-- `context`, `call` and `live` don't work yet in a component that the browser draws, one in a list that is a state for example. Read them in the component around it, and pass the value on.
+- `live` doesn't work yet in a component that the browser draws, one in a list that is a state for example. Read it in the component around it, and pass the value on.
 - A return that depends on state needs a return with markup behind it.
 - Markup in a `let` is drawn once, on the server: it can't depend on state or have handlers.
 - The answer of a function that runs on the server can be shown (`{f(x)}`) and gone through (`for y in f(x)`), but not computed with (`f(x) + 1`). Put that into the function.

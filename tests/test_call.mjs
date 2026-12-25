@@ -80,6 +80,53 @@ same((await rpc(s, 'ui.pages.hidden')).status, 404, 'a function that no call and
 p.close();
 await s.stop();
 
+// both in components that the browser draws
+const cart = await serve(app('call_cart', {
+  'ui/pages/Index.lynb': `struct Line { id: u64, count: u64 }
+fn price(id: u64) -> u64 { id * 10 }
+
+fn Row(id: u64, onGone: u64 -> ()) -> Node {
+    let cart: Vec<Line> = context("cart", [])
+    let ask = call(price)
+    let n = cart.filter({ x => x.id == id }).len()
+    return (
+        <li>
+            <b>{id} {n} {ask.data}</b>
+            <button class="add" onClick={() => cart.push(Line { id, count: 1 })}>add</button>
+            <button class="ask" onClick={() => ask.run(id)}>ask</button>
+            <button class="gone" onClick={() => onGone(id)}>x</button>
+        </li>
+    )
+}
+fn Total() -> Node { let cart: Vec<Line> = context("cart", []); return <u>{cart.len()}</u> }
+fn Index() -> Node {
+    let ids: Vec<u64> = state([1, 2])
+    return (
+        <main>
+            <ul>{for i in ids { <Row key={i} id={i} onGone={(g) => ids = ids.filter({ x => x != g })} /> }}</ul>
+            <button id="more" onClick={() => ids.push(ids.len() + 1)}>more</button>
+            <Total />
+        </main>
+    )
+}
+`,
+}));
+const c = await open(cart, '/'), rows = () => c.all('li b').map(e => e.textContent);
+same(rows(), ['1 0 0', '2 0 0'], 'the server draws the rows', cart.log);
+await c.click('li:nth-child(2) .add');
+await c.click('#more');
+await c.click('li:nth-child(3) .add');
+await c.until(() => c.text('u') === '2', 'the cart of all of them');
+same(rows(), ['1 0 0', '2 1 0', '3 1 0'], 'components in a list share a context, a new one too');
+await c.click('li:nth-child(2) .ask');
+await c.until(() => rows()[1] === '2 1 20', 'an answer');
+same(rows(), ['1 0 0', '2 1 20', '3 1 0'], 'and each has a call of its own');
+await c.click('li:nth-child(1) .gone');
+same(rows(), ['2 1 20', '3 1 0'], 'which stays with its row');
+same(c.errors, [], 'nothing went wrong');
+c.close();
+await cart.stop();
+
 const wrong = async (body, text, what) => {
   const r = await run(['check', app('call_wrong', { 'ui/pages/Index.lynb': `struct Tea { id: u64 }
 fn tea(id: u64) -> Tea { Tea { id } }

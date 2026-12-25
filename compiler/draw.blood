@@ -346,7 +346,15 @@ fn Project.drawn(pr: Project, d: u64, own: Vec<(u64, str)>) -> (str, Cx) fails {
     let body = cx.n(pr, q.body)
     let render = cx.drawn_body(pr, body, mut init, mut states)?
     let first: str = if states { "init:($$p)=>{${init}return $$s;}," } else { "" }
-    ("const ${drawn_name(q.full)}={name:${quoted(q.full)},${first}render:($$s,$$p)=>{$render}};\n", cx)
+    let shared = cx.shared()
+    if shared != "" { shared.push(",") }
+    ("const ${drawn_name(q.full)}={name:${quoted(q.full)},$first${shared}render:($$s,$$p)=>{$render}};\n", cx)
+}
+/// The states that the components of a page share: context:{"cart":"cart"}
+fn Cx.shared(cx: Cx) -> str {
+    let l: Vec<str> = []
+    for x in cx.contexts { l.push("${quoted(x.0)}:${quoted(x.1)}") }
+    if l.len() == 0 { "" } else { "context:{${std.text.join(l, ",")}}" }
 }
 fn Cx.drawn_body(mut cx: Cx, pr: Project, body: Node, mut init: str, mut states: bool) -> str fails { Wrong } {
     let p = pr.files[cx.file].p
@@ -356,7 +364,13 @@ fn Cx.drawn_body(mut cx: Cx, pr: Project, body: Node, mut init: str, mut states:
         let n = p.nodes[k]
         if n.k is .Let && n.b != 0 {
             let state = false
-            for v in 0..cx.vars.len() { if cx.vars[v].what is .State && cx.vars[v].from == n.end { state = true; init.push("${cx.vars[v].js}=${cx.js(pr, cx.vars[v].init)?};") } }
+            for v in 0..cx.vars.len() { if cx.vars[v].what is .State && cx.vars[v].from == n.end { 
+                state = true
+                let first: str = if cx.vars[v].init != 0 { cx.js(pr, cx.vars[v].init)? } else { match first_of(elem_of(cx.vars[v].ty)) { ".None" | "()" => "null", w => w } }
+                let ask = false
+                for r in cx.runs { if r.0 == n.end { ask = true } }
+                init.push(if ask { "${cx.vars[v].js}={data:$first,loading:false,error:\"\",status:\"idle\",code:0};" } else { "${cx.vars[v].js}=$first;" })
+            } }
             if state { states = true; continue }
             let s = cx.tail(pr, k, "")?
             init.push(s)
@@ -757,6 +771,7 @@ pub fn Project.component_code(pr: Project, d: u64, mut o: Out) -> Shape fails { 
     // the components that the browser draws, each once, with those that they draw
     let drawn: str = ""
     let done: Vec<u64> = []
+    let shares = cx.contexts.len() > 0
     let wait = cx.uses.clone()
     while wait.len() > 0 {
         let u = wait.swap_remove(0) catch { _ => break }
@@ -773,19 +788,18 @@ pub fn Project.component_code(pr: Project, d: u64, mut o: Out) -> Shape fails { 
             for y in x.1.called { cx.called.push(y) }
             for y in x.1.sends { cx.sends.push(y.clone()) }
             if x.1.server { cx.server = true }
+            if x.1.contexts.len() > 0 { shares = true }
             cx.helpers = x.1.helpers.clone()
         }
     }
     if reactive || cx.contexts.len() > 0 {
-        let shared: str = ""
-        for x in cx.contexts { shared.push(if shared == "" { ",context:{" } else { "," }); shared.push("${quoted(x.0)}:${quoted(x.1)}") }
-        if shared != "" { shared.push("}") }
+        let shared: str = if cx.contexts.len() > 0 { ",${cx.shared()}" } else { "" }
         let own: str = ""
         for h in cx.helpers { if h.1 != "-" { own.push(h.1) } }
         js = "{$own${drawn}__lyn.register(${quoted(q.full)},{texts:{${std.text.join(cx.texts, ",")}},attrs:[${std.text.join(cx.attrs, ",")}],events:[${std.text.join(cx.events, ",")}],blocks:{${std.text.join(cx.blocks, ",")}}$shared});}\n"
     }
     for s in states { cx.sends.push((cx.vars[s].ty.clone(), cx.vars[s].from)) }
-    Shape { js, drawn: "", reactive, blocks: cx.blocks.len() > 0, context: cx.contexts.len() > 0, live: cx.lives.len() > 0, server: cx.server, uses: cx.uses.clone(), called: cx.called.clone(), sends: cx.sends.clone() }
+    Shape { js, drawn: "", reactive, blocks: cx.blocks.len() > 0, context: shares, live: cx.lives.len() > 0, server: cx.server, uses: cx.uses.clone(), called: cx.called.clone(), sends: cx.sends.clone() }
 }
 
 /// Statements of a component's body, up to its return
