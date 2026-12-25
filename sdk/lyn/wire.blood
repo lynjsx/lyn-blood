@@ -48,7 +48,8 @@ impl Wire for i16 { fn to_wire(x: i16, mut out: str) { out.push("$x") } fn from_
 impl Wire for i32 { fn to_wire(x: i32, mut out: str) { out.push("$x") } fn from_wire(c: std.json.Cursor) -> i32 fails { Unfit } { within(whole(c)?, -2147483648, 2147483647)?.to_i32() } }
 impl Wire for bool {
     fn to_wire(x: bool, mut out: str) { out.push(if x { "true" } else { "false" }) }
-    fn from_wire(c: std.json.Cursor) -> bool fails { Unfit } { c.as_bool() catch { _ => fail Unfit { at: "true or false" } } }
+    /// (SQLite's own truth is 1 and 0)
+    fn from_wire(c: std.json.Cursor) -> bool fails { Unfit } { c.as_bool() catch { _ => { let n = c.as_u64() catch { _ => 2 }; if n > 1 { fail Unfit { at: "true or false" } }; n == 1 } } }
 }
 impl Wire for str {
     fn to_wire(x: str, mut out: str) { json_text(x, mut out) }

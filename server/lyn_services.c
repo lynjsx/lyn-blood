@@ -1,0 +1,122 @@
+/* What an app asks for with Db, Page, Auth and so on (lyn_services.h). The numbers are those of sdk/lyn/services.blood. */
+#include "lyn_services.h"
+#include "lyn_auth.h"
+#include "lyn_batteries.h"
+#include "lyn_core.h"
+#include "lyn_db.h"
+#include "lyn_http.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const char *text(const LynVal *a, size_t i) { return lyn_as_str(lyn_arr_get(a, i), ""); }
+static int64_t number(const LynVal *a, size_t i) { return lyn_as_int(lyn_arr_get(a, i), 0); }
+
+static void put(LynBuf *out, const LynVal *v) {
+    char *s = v ? lyn_json_stringify(v) : lyn_strdup("null");
+    lynbuf_append(out, s, strlen(s));
+    free(s);
+}
+static void put_text(LynBuf *out, const char *s) { LynVal *v = lyn_str(s ? s : ""); put(out, v); lyn_free(v); }
+static void put_bool(LynBuf *out, bool yes) { lynbuf_appendf(out, yes ? "true" : "false"); }
+
+static LynServed denied(const LynDb *db, char *why, size_t cap) {
+    snprintf(why, cap, "%s", !db ? "There is no database" : db->last_err[0] ? db->last_err : "The database didn't take this");
+    return LYN_DENIED;
+}
+
+static LynServed ask_db(LynDb *db, uint32_t what, const LynVal *a, LynBuf *out, char *why, size_t cap) {
+    if (!db) return denied(db, why, cap);
+    const LynVal *values = lyn_arr_get(a, 1);
+    if (what == 12 || what == 13 || what == 14) {
+        if (what == 12 ? lyn_db_begin(db) : what == 13 ? lyn_db_commit(db) : lyn_db_rollback(db)) return LYN_GIVEN;
+        return denied(db, why, cap);
+    }
+    if (what == 11) {
+        int64_t n = lyn_db_exec(db, text(a, 0), lyn_arr_len(values) ? values : NULL); /* without values it may be several statements */
+        if (n < 0) return denied(db, why, cap);
+        lynbuf_appendf(out, "[%lld,%lld]", (long long)n, (long long)lyn_db_last_insert_id(db));
+        return LYN_GIVEN;
+    }
+    LynVal *rows = lyn_db_try(db, text(a, 0), lyn_arr_len(values) ? values : NULL);
+    if (!rows) return denied(db, why, cap);
+    if (what == 10) put(out, rows);
+    else {
+        const LynVal *row = lyn_arr_get(rows, 0);
+        lynbuf_appendf(out, "[");
+        if (row && what == 15) put(out, row);
+        if (row && what == 16 && row->type == LYN_OBJ && row->u.o.len) put(out, row->u.o.entries[0].val);
+        lynbuf_appendf(out, "]");
+    }
+    lyn_free(rows);
+    return LYN_GIVEN;
+}
+
+LynServed lyn_serve_app(LynReqCtx *rc, uint32_t what, const LynVal *a, LynBuf *out, char *why, size_t cap) {
+    if (what >= 10 && what < 20) return ask_db(rc && rc->app ? rc->app->db : NULL, what, a, out, why, cap);
+    switch (what) {
+        case 20: Page_title(text(a, 0)); break;
+        case 21: Page_status((int)number(a, 0)); break;
+        case 22:
+            if (rc && lyn_page_redirect(&rc->page, text(a, 0), 302, false)) return LYN_LEFT;
+            snprintf(why, cap, "Page.redirect goes to an address of this site, as \"/tickets\"");
+            return LYN_DENIED;
+        case 23: Page_notFound(); return LYN_LEFT;
+        case 24: {
+            LynBuf b;
+            lynbuf_init(&b);
+            lynbuf_appendf(&b, "<meta name=\"description\" content=\"");
+            for (const char *p = text(a, 0); *p; p++) {
+                if (*p == '"') lynbuf_appendf(&b, "&quot;");
+                else if (*p == '<') lynbuf_appendf(&b, "&lt;");
+                else if (*p == '&') lynbuf_appendf(&b, "&amp;");
+                else lynbuf_append(&b, p, 1);
+            }
+            lynbuf_appendf(&b, "\">");
+            Page_head(b.data);
+            lynbuf_free(&b);
+            break;
+        }
+        case 30: put_text(out, req_param(text(a, 0))); break;
+        case 31: put_text(out, req_query(text(a, 0))); break;
+        case 32: put_text(out, req_header(text(a, 0))); break;
+        case 33: put_text(out, req_method()); break;
+        case 34: put_text(out, req_path()); break;
+        case 35: put_text(out, rc ? lyn_obj_get_str(rc->req, "ip", "") : ""); break;
+        case 40: put(out, auth_user()); break;
+        case 41: { LynVal *u = lyn_obj(); lyn_obj_set_int(u, "id", number(a, 0)); put_bool(out, auth_login(u)); lyn_free(u); break; }
+        case 42: auth_logout(); break;
+        case 43: put_bool(out, is_allowed(text(a, 0))); break;
+        case 44: put_text(out, auth_hash(text(a, 0))); break;
+        case 45: put_bool(out, auth_verify(text(a, 0), *text(a, 1) ? text(a, 1) : NULL)); break;
+        case 46: { char id[40]; snprintf(id, sizeof(id), "%lld", (long long)number(a, 0)); auth_end_sessions(id); break; }
+        case 48: put_bool(out, auth_user() != NULL); break;
+        case 50: put(out, session_get(text(a, 0))); break;
+        case 51: session_set(text(a, 0), lyn_clone(lyn_arr_get(a, 1))); break;
+        case 52: session_del(text(a, 0)); break;
+        case 60: put(out, cache_get(text(a, 0))); break;
+        case 61: put_bool(out, cache_set(text(a, 0), lyn_arr_get(a, 1), (int)number(a, 2))); break;
+        case 62: put_bool(out, cache_del(text(a, 0))); break;
+        case 63: lynbuf_appendf(out, "%lld", (long long)cache_increment(text(a, 0), number(a, 1), (int)number(a, 2))); break;
+        case 70: put_bool(out, mail_send(text(a, 0), text(a, 1), text(a, 2))); break;
+        case 80: { const LynVal *v = lyn_arr_get(a, 1); put_bool(out, v && v->type == LYN_STR && storage_put(text(a, 0), v->u.s.ptr, v->u.s.len)); break; }
+        case 81: {
+            size_t n = 0;
+            char *s = storage_get(text(a, 0), &n);
+            if (!s) { put(out, NULL); break; }
+            LynVal *v = lyn_strn(s, n);
+            put(out, v);
+            lyn_free(v);
+            free(s);
+            break;
+        }
+        case 82: put_bool(out, storage_del(text(a, 0))); break;
+        case 83: put_text(out, storage_url(text(a, 0), (int)number(a, 1))); break;
+        case 95: lynbuf_appendf(out, "%lld", (long long)queue_push(text(a, 0), lyn_arr_get(a, 1), 0, NULL)); break;
+        case 98: fprintf(stderr, "%s\n", text(a, 0)); break;
+        case 99: put_text(out, env_get(text(a, 0))); break;
+        default: snprintf(why, cap, "The server doesn't know this (%u)", (unsigned)what); return LYN_DENIED;
+    }
+    return LYN_GIVEN;
+}

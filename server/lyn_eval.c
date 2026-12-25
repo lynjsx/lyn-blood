@@ -219,7 +219,9 @@ bool lyn_req_login(LynReqCtx *rc, const LynVal *user) {
         char mark[17];
         password_mark(row, mark);
         lyn_session_set(&rc->session, "_pwm", lyn_str(mark));
-        lyn_free(row);
+        lyn_free(u); /* (Auth.login gives the id alone) */
+        lyn_db_drop_secrets(row);
+        u = row;
     }
     lyn_session_set(&rc->session, "_user", lyn_clone(u));
     lyn_session_set(&rc->session, "_by", lyn_str("login"));

@@ -29,7 +29,7 @@ static const Command COMMANDS[] = {
     {"clear", "[dir]", "", 1, "deletes the cache folder (.lyn-cache), or what Lyn made in another one"},
     {"list", "[dir] [--json]", "--json", 1, "pages, endpoints and functions of an app"},
     {"compile", "<file" LYN_EXT ">", "", 1, "prints the Blood and the JavaScript made from a file"},
-    {"migrate", "[dir]", "--back", 1, "runs what is in database/migrations (.sql and " LYN_EXT ") and hasn't run"},
+    {"migrate", "[dir]", "--back", 1, "runs what is in database/migrations (.sql) and hasn't run"},
     {"migrate:rollback", "[dir]", "", 1, "undoes the last batch (also: migrate --back)"},
     {"migrate:status", "[dir]", "", 1, "which have run"},
     {"schedule:list", "[dir]", "", 1, "the functions with @schedule"},

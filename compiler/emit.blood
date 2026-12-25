@@ -6,7 +6,7 @@ pub struct Made { name: str, text: str, src: u64, segs: Vec<(u64, u64, u64)> }
 
 const LYN_MARKS: [str; 15] = ["auth", "permission", "rate_limit", "route", "service", "admin", "job", "schedule", "boot", "role", "public", "middleware", "gate", "migration", "page"]
 /// Names of Lyn that are services: a function that uses one needs it
-const SERVICES: [(str, str); 3] = [("Db", "lyn.Db"), ("Page", "lyn.Page"), ("Request", "lyn.Request")]
+const SERVICES: [(str, str); 11] = [("Db", "lyn.Db"), ("Page", "lyn.Page"), ("Request", "lyn.Request"), ("Auth", "lyn.Auth"), ("Session", "lyn.Session"), ("Cache", "lyn.Cache"), ("Mail", "lyn.Mail"), ("Storage", "lyn.Storage"), ("Queue", "lyn.Queue"), ("Log", "lyn.Log"), ("Env", "lyn.Env")]
 
 pub struct Built { made: Vec<Made>, shapes: Map<u64, Shape>, wired: Vec<str> }
 
@@ -78,7 +78,10 @@ fn Project.function_code(pr: Project, d: u64, mut o: Out) fails { Wrong } {
     let p = pr.files[q.file].p
     let ns = pr.files[q.file].ns.clone()
     let l: Vec<(u64, u64, str)> = []
-    for m in q.marks { if has(LYN_MARKS, m.name) { l.push((m.at, m.end, "")) } }
+    for m in q.marks {
+        if has(LYN_MARKS, m.name) { l.push((m.at, m.end, "")) }
+        if has(["middleware", "gate", "migration", "page"], m.name) { fail Wrong { at: m.at, end: m.end, text: "@${m.name} isn't there yet in Lyn Blood" } }
+    }
     ours_in(pr, ns, p.src, q.params_at, q.params_end, mut l)
     for a in q.params { if a.cut != a.end { l.push((a.cut, a.end, "")) } }
     ours_in(pr, ns, p.src, q.ret_at, q.ret_end, mut l)
@@ -98,7 +101,10 @@ fn Project.function_code(pr: Project, d: u64, mut o: Out) fails { Wrong } {
             let t = next_token(p.src, i) catch { _ => break }
             if t.end <= i || t.k is .End { break }
             i = t.end
-            if t.k is .Name && (t.at == 0 || p.src.byte(t.at - 1) != '.') { let w = p.src[t.at..t.end].clone(); if has(OURS, w) && pr.find("$ns.$w") is .None { l.push((t.at, t.at, "lyn.")) } }
+            if t.k is .Name && (t.at == 0 || p.src.byte(t.at - 1) != '.') {
+                let w = p.src[t.at..t.end].clone()
+                if has(OURS, w) && pr.find("$ns.$w") is .None { l.push((t.at, t.at, "lyn.")); if w == "Db" { pr.db_call(q.file, t.at, q.end, mut l) } }
+            }
         }
     }
     l = sorted(l)
@@ -107,6 +113,62 @@ fn Project.function_code(pr: Project, d: u64, mut o: Out) fails { Wrong } {
     for c in l { if c.0 < from { continue }; o.take(p.src, from, c.0); o.put(c.2); from = c.1 }
     o.take(p.src, from, stop)
 }
+
+/// Db.all("..", (name, 3)): values are copied, a number has a type, and where nobody handles a failure the call ends
+fn Project.db_call(pr: Project, file: u64, at: u64, end: u64, mut l: Vec<(u64, u64, str)>) {
+    let src = pr.files[file].p.src
+    let i = at + 2
+    if byte_at(src, i) != '.' { return }
+    let s = i + 1
+    let e = s
+    while is_word(byte_at(src, e)) { e += 1 }
+    if !has(["all", "first", "value", "run", "begin", "commit", "rollback"], src[s..e]) { return }
+    let handled = false
+    { let b = at; while b > 0 && is_space(src.byte(b - 1)) { b -= 1 }; if b >= 3 && src[(b - 3)..b] == "try" { handled = true } }
+    let open = e
+    if byte_at(src, open) == '<' { while open < end && src.byte(open) != '(' { open += 1 } }
+    if byte_at(src, open) != '(' { return }
+    // the pieces between the commas, at the first depth and inside of the brackets of the values
+    let depth: u64 = 0
+    let from = open + 1
+    let nth: u64 = 0
+    let bracket = false
+    let wrapped = false
+    let j = open
+    while j < end {
+        let t = next_token(src, j) catch { _ => return }
+        if t.end <= j || t.k is .End { return }
+        j = t.end
+        let w = src[t.at..t.end]
+        if w == "(" || w == "[" || w == "{" { depth += 1; if depth == 2 && nth == 1 && w == "(" && src[from..t.at].trim() == "" { bracket = true; from = t.end }; continue }
+        let inner = if bracket { depth == 2 } else { depth == 1 }
+        if inner && (w == "," || w == ")") && (nth == 1 || bracket) { value_of(src, from, t.at, mut l); from = t.end }
+        if depth == 1 && w == "," { nth += 1; from = t.end; if nth == 1 && !src[t.end..].trim().starts_with("lyn.values(") { l.push((t.end, t.end, " lyn.values(")); wrapped = true } }
+        if w == ")" || w == "]" || w == "}" { depth -= 1; if depth == 1 && bracket { bracket = false; nth += 1 }; if depth == 0 { if wrapped { l.push((t.at, t.at, ")")) }; break } }
+    }
+    let k = j
+    while k < end && (is_space(src.byte(k)) ) { k += 1 }
+    // (?? after an Option gives the value for .None)
+    if byte_at(src, k) == '?' { handled = byte_at(src, k + 1) != '?' || !(src[s..e] == "first" || src[s..e] == "value") }
+    if src[k..].starts_with("catch") { handled = true }
+    if !handled {
+        l.push((e, e, "_or_stop"))
+        l.push((open + 1, open + 1, "${blood_text("${pr.files[file].rel}:${line_of(src, at).0}")}${if src[(open + 1)..(j - 1)].trim() == "" { "" } else { ", " }}"))
+    }
+}
+/// One value: a name or a field is copied, a whole number is an i64
+fn value_of(src: str, from: u64, end: u64, mut l: Vec<(u64, u64, str)>) {
+    let s = from
+    let e = end
+    while s < e && is_space(src.byte(s)) { s += 1 }
+    while e > s && is_space(src.byte(e - 1)) { e -= 1 }
+    if s == e { return }
+    let digits = true
+    let path = is_name_start(src.byte(s))
+    for i in s..e { let c = src.byte(i); if !(is_digit(c) || c == '_' || (i == s && c == '-' && e > s + 1)) { digits = false }; if !(is_word(c) || c == '.') { path = false } }
+    if digits { l.push((e, e, "i64")) } else if path && src[s..e] != "true" && src[s..e] != "false" { l.push((e, e, ".clone()")) }
+}
+fn is_name_start(c: u8) -> bool { is_word(c) && !is_digit(c) }
 
 struct Wires { done: Vec<str>, out: Map<str, str>, pains: Vec<(u64, Wrong)> }
 
@@ -201,6 +263,10 @@ pub fn Project.build(mut pr: Project) -> Built {
         } else { o.take(pr.files[f].p.src, 0, pr.files[f].p.src.len()) }
         outs.push(o.clone())
     }
+    // rows of the database become structs
+    let reads = false
+    for d in pr.decls { if has(d.wants, "lyn.Db") || has(d.wants, "lyn.Auth") || has(d.wants, "lyn.Session") || has(d.wants, "lyn.Cache") || has(d.wants, "lyn.Queue") { reads = true } }
+    if reads { for d in pr.decls { if (d.k is .Struct || d.k is .Enum) && !d.generic && pr.travels(d.full, 0) { w.want(pr, d.full, d.file, d.name_at) } } }
     let main = pr.main_file(mut w)
     for x in w.pains { pr.trouble(x.0, x.1, "LYN") }
     for f in 0..pr.files.len() {
@@ -210,6 +276,22 @@ pub fn Project.build(mut pr: Project) -> Built {
     w.out.for_each { ns, text => b.made.push(Made { name: "wire__${ns.replace(".", "__")}.blood", text: "namespace $ns\n$text", src: pr.files.len(), segs: [] }) }
     b.made.push(Made { name: "main.blood", text: main, src: pr.files.len(), segs: [] })
     b
+}
+
+/// Can values of this type be written as JSON?
+fn Project.travels(pr: Project, ty: str, depth: u64) -> bool {
+    if is_plain(ty) { return true }
+    if depth > 8 { return false }
+    if is_vec(ty) { return pr.travels(elem_of(ty), depth + 1) }
+    if is_option(ty) { return !is_option(elem_of(ty)) && pr.travels(elem_of(ty), depth + 1) }
+    if pr.find(ty) is .Some(i) {
+        let d = pr.decls[i]
+        if d.generic { return false }
+        for f in d.fields { if f.ty != ty && !pr.travels(f.ty, depth + 1) { return false } }
+        for k in d.kinds { for f in k.fields { if !pr.travels(f.ty, depth + 1) { return false } } }
+        return d.k is .Struct || d.k is .Enum
+    }
+    false
 }
 
 pub fn Decl.reachable(d: Decl) -> bool { d.used || d.mark("route") is .Some(_) || d.mark("service") is .Some(_) || d.mark("admin") is .Some(_) || d.mark("job") is .Some(_) || d.mark("schedule") is .Some(_) || d.mark("boot") is .Some(_) }
@@ -233,21 +315,34 @@ fn Project.main_file(mut pr: Project, mut w: Wires) -> str {
             continue
         }
         if !d.reachable() || d.generic { continue }
+        let before: str = ""
         for j in 0..d.params.len() {
             let q = d.params[j]
             w.want(pr, q.ty, d.file, q.at)
-            if j > 0 { args.push(", ") }
-            if q.first != 0 { let n = pr.files[d.file].p.nodes[q.first]; args.push("lyn.arg_or(c, $j, \"${q.name}\", move ${pr.files[d.file].p.src[n.at..n.end]})?") } else { args.push("lyn.arg(c, $j, \"${q.name}\")?") }
+            args.push("a$j")
+            if j + 1 < d.params.len() { args.push(", ") }
+            before.push("let a$j: ${q.ty} = ")
+            if q.first != 0 { let n = pr.files[d.file].p.nodes[q.first]; before.push("lyn.arg_or(c, $j, \"${q.name}\", move ${pr.files[d.file].p.src[n.at..n.end]})?; ") } else { before.push("lyn.arg(c, $j, \"${q.name}\")?; ") }
         }
         w.want(pr, d.ret, d.file, d.name_at)
         let call: str = "${d.full}($args)"
-        if d.fails.len() > 0 || d.risks.len() > 0 { call = "$call catch { e => { lyn.Host.out(3, std.bytes.of_str(\"\")); return 2 } }" }
-        fns.push(if d.ret == "()" { "        $i => { $call; lyn.Host.out(2, std.bytes.of_str(\"null\")); 1 }\n" } else { "        $i => { let r = $call; lyn.Host.out(2, std.bytes.of_str(lyn.json(r))); 1 }\n" })
+        if d.fails.len() > 0 {
+            // a Refused is for the visitor; of any other failure only the developer hears
+            let arms: str = ""
+            let others: Vec<str> = []
+            for x in d.fails { if service_of(x) == "lyn.Refused" { arms = "lyn.Refused { text, status } => { lyn.Host.out(5, std.bytes.of_str(\"$$status\")); lyn.Host.out(3, std.bytes.of_str(text)); return 2 }\n" } else { others.push(x.clone()) } }
+            if others.len() > 0 { arms.push("_ => { lyn.Host.out(3, std.bytes.of_str(${blood_text("${d.full} ended with a failure (${std.text.join(others, ", ")})")})); return 2 }\n") }
+            call = "$call catch {\n$arms}"
+        }
+        fns.push(if d.ret == "()" { "        $i => { ${before}$call; lyn.Host.out(2, std.bytes.of_str(\"null\")); 1 }\n" } else { "        $i => { ${before}let r = $call; lyn.Host.out(2, std.bytes.of_str(lyn.json(r))); 1 }\n" })
     }
     let s: str = "/// Made by Lyn: the way in from the server\nnamespace lyn_main\n\n"
-    s.push("fn comp(at: u64, c: std.json.Cursor) -> i32 needs { lyn.Host, lyn.Web } fails { lyn.Unfit } {\n    match at {\n$comps        _ => 0\n    }\n}\n")
-    s.push("fn func(at: u64, c: std.json.Cursor) -> i32 needs { lyn.Host, lyn.Web } fails { lyn.Unfit } {\n    match at {\n$fns        _ => 0\n    }\n}\n")
-    s.push("@export(\"lyn_enter\") pub fn lyn_enter(kind: u64, at: u64, input: [u8]) -> i32 needs { lyn.Host } {\n    provide { lyn.Web.Live } {\n        let c = std.json.Cursor.new(input)\n        let r: Result<i32, lyn.Unfit> = if kind == 1 { try comp(at, c) } else { try func(at, c) }\n        match r { .Ok(n) => n, .Err(e) => { lyn.Host.out(4, std.bytes.of_str(e.at)); 3 } }\n    }\n}\n")
+    let all: Vec<str> = ["lyn.Web"]
+    for i in 0..pr.decls.len() { if pr.decls[i].k is .Fn && pr.files[pr.decls[i].file].lyn && (pr.decls[i].comp || pr.decls[i].reachable()) { for x in pr.decls[i].wants { if x.starts_with("lyn.") && !has(all, x) { all.push(x.clone()) } } } }
+    let needs = "lyn.Host, ${std.text.join(all, ", ")}"
+    s.push("fn comp(at: u64, c: std.json.Cursor) -> i32 needs { $needs } fails { lyn.Unfit } {\n    match at {\n$comps        _ => 0\n    }\n}\n")
+    s.push("fn func(at: u64, c: std.json.Cursor) -> i32 needs { $needs } fails { lyn.Unfit } {\n    match at {\n$fns        _ => 0\n    }\n}\n")
+    s.push("@export(\"lyn_enter\") pub fn lyn_enter(kind: u64, at: u64, input: [u8]) -> i32 needs { lyn.Host } {\n    provide { ${std.text.join(all, ".Live, ")}.Live } {\n        let c = std.json.Cursor.new(input)\n        let r: Result<i32, lyn.Unfit> = if kind == 1 { try comp(at, c) } else { try func(at, c) }\n        match r { .Ok(n) => n, .Err(e) => { lyn.Host.out(4, std.bytes.of_str(e.at)); 3 } }\n    }\n}\n")
     s.push("@export(\"lyn_bridge\") pub fn lyn_bridge(table: u64) -> i32 needs { lyn.Host } { lyn.Host.set(table); 1 }\n")
     s
 }

@@ -1,0 +1,189 @@
+/// What the server has for an app, as services: a function says with `needs` what it touches, and a test puts something else in
+/// its place. In a .lynb file Lyn writes the `needs` itself.
+namespace lyn
+
+/// A failure whose text is for the visitor: `fail Refused { text: "Sold out" }`
+pub struct Refused { text: str, status: u32 = 422 }
+/// A statement that the database doesn't take
+pub struct DbError { text: str }
+/// What a statement did: how many rows it changed, and the id of the row it added
+pub struct Ran { changes: u64, id: i64 }
+
+/// Values for the question marks of a statement: one, or several in brackets
+pub trait Args { fn args(x: Self, mut out: str) }
+priv fn next(mut out: str) { if out != "" { out.push(",") } }
+impl Args for u64 { fn args(x: u64, mut out: str) { next(mut out); out.push("$x") } }
+impl Args for i64 { fn args(x: i64, mut out: str) { next(mut out); out.push("$x") } }
+impl Args for u32 { fn args(x: u32, mut out: str) { next(mut out); out.push("$x") } }
+impl Args for i32 { fn args(x: i32, mut out: str) { next(mut out); out.push("$x") } }
+impl Args for u16 { fn args(x: u16, mut out: str) { next(mut out); out.push("$x") } }
+impl Args for i16 { fn args(x: i16, mut out: str) { next(mut out); out.push("$x") } }
+impl Args for u8 { fn args(x: u8, mut out: str) { next(mut out); out.push("$x") } }
+impl Args for i8 { fn args(x: i8, mut out: str) { next(mut out); out.push("$x") } }
+impl Args for bool { fn args(x: bool, mut out: str) { next(mut out); out.push(if x { "1" } else { "0" }) } }
+impl Args for f64 { fn args(x: f64, mut out: str) { next(mut out); if x - x != 0.0 { out.push("null") } else { out.push("$x") } } }
+impl Args for str { fn args(x: str, mut out: str) { next(mut out); json_text(x, mut out) } }
+impl Args for () { fn args(_x: (), mut out: str) { let _ = out.len() } }
+impl<T: Args> Args for Option<T> { fn args(x: Option<T>, mut out: str) { match x { .Some(v) => v.args(mut out), .None => { next(mut out); out.push("null") } } } }
+impl<A: Args, B: Args> Args for (A, B) { fn args(x: (A, B), mut out: str) { x.0.args(mut out); x.1.args(mut out) } }
+impl<A: Args, B: Args, C: Args> Args for (A, B, C) { fn args(x: (A, B, C), mut out: str) { x.0.args(mut out); x.1.args(mut out); x.2.args(mut out) } }
+impl<A: Args, B: Args, C: Args, D: Args> Args for (A, B, C, D) { fn args(x: (A, B, C, D), mut out: str) { x.0.args(mut out); x.1.args(mut out); x.2.args(mut out); x.3.args(mut out) } }
+impl<A: Args, B: Args, C: Args, D: Args, E: Args> Args for (A, B, C, D, E) { fn args(x: (A, B, C, D, E), mut out: str) { x.0.args(mut out); x.1.args(mut out); x.2.args(mut out); x.3.args(mut out); x.4.args(mut out) } }
+impl<A: Args, B: Args, C: Args, D: Args, E: Args, F: Args> Args for (A, B, C, D, E, F) { fn args(x: (A, B, C, D, E, F), mut out: str) { x.0.args(mut out); x.1.args(mut out); x.2.args(mut out); x.3.args(mut out); x.4.args(mut out); x.5.args(mut out) } }
+impl<A: Args, B: Args, C: Args, D: Args, E: Args, F: Args, G: Args> Args for (A, B, C, D, E, F, G) { fn args(x: (A, B, C, D, E, F, G), mut out: str) { x.0.args(mut out); x.1.args(mut out); x.2.args(mut out); x.3.args(mut out); x.4.args(mut out); x.5.args(mut out); x.6.args(mut out) } }
+impl<A: Args, B: Args, C: Args, D: Args, E: Args, F: Args, G: Args, H: Args> Args for (A, B, C, D, E, F, G, H) { fn args(x: (A, B, C, D, E, F, G, H), mut out: str) { x.0.args(mut out); x.1.args(mut out); x.2.args(mut out); x.3.args(mut out); x.4.args(mut out); x.5.args(mut out); x.6.args(mut out); x.7.args(mut out) } }
+impl<A: Args, B: Args, C: Args, D: Args, E: Args, F: Args, G: Args, H: Args, I: Args> Args for (A, B, C, D, E, F, G, H, I) { fn args(x: (A, B, C, D, E, F, G, H, I), mut out: str) { x.0.args(mut out); x.1.args(mut out); x.2.args(mut out); x.3.args(mut out); x.4.args(mut out); x.5.args(mut out); x.6.args(mut out); x.7.args(mut out); x.8.args(mut out) } }
+impl<A: Args, B: Args, C: Args, D: Args, E: Args, F: Args, G: Args, H: Args, I: Args, J: Args> Args for (A, B, C, D, E, F, G, H, I, J) { fn args(x: (A, B, C, D, E, F, G, H, I, J), mut out: str) { x.0.args(mut out); x.1.args(mut out); x.2.args(mut out); x.3.args(mut out); x.4.args(mut out); x.5.args(mut out); x.6.args(mut out); x.7.args(mut out); x.8.args(mut out); x.9.args(mut out) } }
+
+/// The values of a statement, ready to go: `lyn.values((name, 3u64))`. In a .lynb file the brackets are enough.
+pub struct Values { priv json: str }
+pub fn values<A: Args>(x: A) -> Values { let s = ""; x.args(mut s); Values { json: s } }
+
+priv fn said(what: u32, args: str) -> Result<str, str> needs { Host } {
+    let r = Host.ask(what, std.bytes.of_str("[$args]"))
+    let failed = r >= 9223372036854775808
+    let n = if failed { r - 9223372036854775808 } else { r }
+    let b: Vec<u8> = Vec.filled(n, 0)
+    if n > 0 { Host.answer(mut b) }
+    let s = std.text.from_utf8(b) ?? ""
+    if failed { .Err(s) } else { .Ok(s) }
+}
+/// Ends this call: what the server was asked for can't be done, and the function doesn't say what else to do
+priv fn told(what: u32, args: str) -> str needs { Host } { match said(what, args) { .Ok(s) => s.clone(), .Err(e) => { stop("", e); "" } } }
+priv fn stop(at: str, why: str) needs { Host } { let s = ""; json_text(at, mut s); s.push(","); json_text(why, mut s); let _ = Host.ask(9, std.bytes.of_str("[$s]")) }
+priv fn two(a: str, b: str) -> str { let s = ""; json_text(a, mut s); s.push(","); json_text(b, mut s); s }
+priv fn one(a: str) -> str { let s = ""; json_text(a, mut s); s }
+
+/// ---- the database ----
+/// The question marks of a statement are filled in by the database, so a text of a visitor stays a text.
+pub service Db {
+    fn ask(what: u32, args: str) -> str fails { DbError }
+    fn halt(at: str, why: str)
+}
+pub layer Db.Live: Db needs { Host } {
+    fn ask(what: u32, args: str) -> str fails { DbError } { match said(what, args) { .Ok(s) => s.clone(), .Err(e) => fail DbError { text: e.clone() } } }
+    fn halt(at: str, why: str) { stop(at, why) }
+}
+priv fn with(sql: str, args: Values) -> str { "${one(sql)},[${args.json}]" }
+priv fn rows<T: Wire>(json: str) -> Vec<T> fails { DbError } {
+    let l: Vec<T> = Wire.from_wire(std.json.Cursor.new(std.bytes.of_str(json))) catch { Unfit { at: what } => fail DbError { text: "What the database gave doesn't fit: $what" } }
+    l
+}
+/// All rows, each as a T: a struct with the names of the columns
+pub fn Db.all<T: Wire>(sql: str, args: Values) -> Vec<T> needs { Db } fails { DbError } { rows(Db.ask(10, with(sql, args))?)? }
+/// The first row
+pub fn Db.first<T: Wire>(sql: str, args: Values) -> Option<T> needs { Db } fails { DbError } {
+    let l: Vec<T> = rows(Db.ask(15, with(sql, args))?)?
+    if l.len() == 0 { return .None }
+    .Some(l.swap_remove(0) catch { _ => fail DbError { text: "" } })
+}
+/// The first column of the first row: Db.value<u64>("SELECT count(*) FROM orders", ())
+pub fn Db.value<T: Wire>(sql: str, args: Values) -> Option<T> needs { Db } fails { DbError } {
+    let l: Vec<T> = rows(Db.ask(16, with(sql, args))?)?
+    if l.len() == 0 { return .None }
+    .Some(l.swap_remove(0) catch { _ => fail DbError { text: "" } })
+}
+/// A statement that changes something
+pub fn Db.run(sql: str, args: Values) -> Ran needs { Db } fails { DbError } {
+    let l: Vec<i64> = rows(Db.ask(11, with(sql, args))?)?
+    Ran { changes: l[0].to_u64(), id: l[1] }
+}
+pub fn Db.begin() needs { Db } fails { DbError } { let _ = Db.ask(12, "")? }
+pub fn Db.commit() needs { Db } fails { DbError } { let _ = Db.ask(13, "")? }
+pub fn Db.rollback() needs { Db } fails { DbError } { let _ = Db.ask(14, "")? }
+/// The same where nobody handles the failure (Lyn puts these in): the call ends there, and the server says why
+pub fn Db.all_or_stop<T: Wire>(at: str, sql: str, args: Values) -> Vec<T> needs { Db } { Db.all(sql, args) catch { DbError { text } => { Db.halt(at, text); [] } } }
+pub fn Db.first_or_stop<T: Wire>(at: str, sql: str, args: Values) -> Option<T> needs { Db } { Db.first(sql, args) catch { DbError { text } => { Db.halt(at, text); .None } } }
+pub fn Db.value_or_stop<T: Wire>(at: str, sql: str, args: Values) -> Option<T> needs { Db } { Db.value(sql, args) catch { DbError { text } => { Db.halt(at, text); .None } } }
+pub fn Db.run_or_stop(at: str, sql: str, args: Values) -> Ran needs { Db } { Db.run(sql, args) catch { DbError { text } => { Db.halt(at, text); Ran { changes: 0, id: 0 } } } }
+pub fn Db.begin_or_stop(at: str) needs { Db } { Db.begin() catch { DbError { text } => Db.halt(at, text) } }
+pub fn Db.commit_or_stop(at: str) needs { Db } { Db.commit() catch { DbError { text } => Db.halt(at, text) } }
+pub fn Db.rollback_or_stop(at: str) needs { Db } { Db.rollback() catch { DbError { text } => Db.halt(at, text) } }
+
+/// ---- the page that is being made, and its answer ----
+pub service Page { fn ask(what: u32, args: str) -> str }
+pub layer Page.Live: Page needs { Host } { fn ask(what: u32, args: str) -> str { told(what, args) } }
+pub fn Page.title(text: str) needs { Page } { let _ = Page.ask(20, one(text)) }
+pub fn Page.description(text: str) needs { Page } { let _ = Page.ask(24, one(text)) }
+pub fn Page.status(code: u32) needs { Page } { let _ = Page.ask(21, "$code") }
+/// Another page instead of this one. Only addresses of this site; the rest of the function doesn't run
+pub fn Page.redirect(to: str) needs { Page } { let _ = Page.ask(22, one(to)) }
+/// "There is no such page"; the rest of the function doesn't run
+pub fn Page.not_found() needs { Page } { let _ = Page.ask(23, "") }
+
+/// ---- what the visitor asked for ----
+pub service Request { fn ask(what: u32, args: str) -> str }
+pub layer Request.Live: Request needs { Host } { fn ask(what: u32, args: str) -> str { told(what, args) } }
+priv fn text_of(json: str) -> str { let s: str = Wire.from_wire(std.json.Cursor.new(std.bytes.of_str(json))) catch { _ => "" }; s }
+/// A part of the address: `id` of ui/pages/tickets/[id].lynb
+pub fn Request.param(name: str) -> str needs { Request } { text_of(Request.ask(30, one(name))) }
+pub fn Request.query(name: str) -> str needs { Request } { text_of(Request.ask(31, one(name))) }
+pub fn Request.header(name: str) -> str needs { Request } { text_of(Request.ask(32, one(name))) }
+pub fn Request.method() -> str needs { Request } { text_of(Request.ask(33, "")) }
+pub fn Request.path() -> str needs { Request } { text_of(Request.ask(34, "")) }
+pub fn Request.ip() -> str needs { Request } { text_of(Request.ask(35, "")) }
+
+/// ---- accounts ----
+pub service Auth { fn ask(what: u32, args: str) -> str }
+pub layer Auth.Live: Auth needs { Host } { fn ask(what: u32, args: str) -> str { told(what, args) } }
+/// The row of who is signed in, as a struct of the app
+pub fn Auth.user<T: Wire>() -> Option<T> needs { Auth } {
+    let u: Option<T> = Wire.from_wire(std.json.Cursor.new(std.bytes.of_str(Auth.ask(40, "")))) catch { Unfit { at: what } => { let _ = Auth.ask(9, two("", "The account doesn't fit the struct of Auth.user: $what. (Which table has the accounts is said in lyn.json: \"auth\": {\"table\": \"users\"})")); .None } }
+    u
+}
+pub fn Auth.signed_in() -> bool needs { Auth } { Auth.ask(48, "") == "true" }
+/// Signs in the account of this id, after its password was verified
+pub fn Auth.login(id: u64) -> bool needs { Auth } { Auth.ask(41, "$id") == "true" }
+pub fn Auth.logout() needs { Auth } { let _ = Auth.ask(42, "") }
+pub fn Auth.can(permission: str) -> bool needs { Auth } { Auth.ask(43, one(permission)) == "true" }
+pub fn Auth.hash(password: str) -> str needs { Auth } { text_of(Auth.ask(44, one(password))) }
+/// Takes as long without an account (hash "") as with one
+pub fn Auth.verify(password: str, hash: str) -> bool needs { Auth } { Auth.ask(45, two(password, hash)) == "true" }
+pub fn Auth.end_sessions(id: u64) needs { Auth } { let _ = Auth.ask(46, "$id") }
+
+/// ---- small things about one visitor, also without an account ----
+pub service Session { fn ask(what: u32, args: str) -> str }
+pub layer Session.Live: Session needs { Host } { fn ask(what: u32, args: str) -> str { told(what, args) } }
+pub fn Session.get<T: Wire>(key: str) -> Option<T> needs { Session } { let v: Option<T> = Wire.from_wire(std.json.Cursor.new(std.bytes.of_str(Session.ask(50, one(key))))) catch { _ => .None }; v }
+pub fn Session.set<T: Wire>(key: str, v: T) needs { Session } { let _ = Session.ask(51, "${one(key)},${json(v)}") }
+pub fn Session.remove(key: str) needs { Session } { let _ = Session.ask(52, one(key)) }
+
+/// ---- kept for all, for some time ----
+pub service Cache { fn ask(what: u32, args: str) -> str }
+pub layer Cache.Live: Cache needs { Host } { fn ask(what: u32, args: str) -> str { told(what, args) } }
+pub fn Cache.get<T: Wire>(key: str) -> Option<T> needs { Cache } { let v: Option<T> = Wire.from_wire(std.json.Cursor.new(std.bytes.of_str(Cache.ask(60, one(key))))) catch { _ => .None }; v }
+pub fn Cache.set<T: Wire>(key: str, v: T, seconds: u32) needs { Cache } { let _ = Cache.ask(61, "${one(key)},${json(v)},$seconds") }
+pub fn Cache.remove(key: str) needs { Cache } { let _ = Cache.ask(62, one(key)) }
+/// Counts, and gives what it is now; the seconds count from the first one
+pub fn Cache.increment(key: str, by: i64, seconds: u32) -> i64 needs { Cache } { std.num.parse_i64(Cache.ask(63, "${one(key)},$by,$seconds")) catch { _ => 0 } }
+
+/// ---- letters: while developing they are only shown in the Studio ----
+pub service Mail { fn ask(what: u32, args: str) -> str }
+pub layer Mail.Live: Mail needs { Host } { fn ask(what: u32, args: str) -> str { told(what, args) } }
+pub fn Mail.send(to: str, subject: str, text: str) -> bool needs { Mail } { Mail.ask(70, "${two(to, subject)},${one(text)}") == "true" }
+
+/// ---- the files in storage/ ----
+pub service Storage { fn ask(what: u32, args: str) -> str }
+pub layer Storage.Live: Storage needs { Host } { fn ask(what: u32, args: str) -> str { told(what, args) } }
+pub fn Storage.put(path: str, text: str) -> bool needs { Storage } { Storage.ask(80, two(path, text)) == "true" }
+pub fn Storage.get(path: str) -> Option<str> needs { Storage } { let v: Option<str> = Wire.from_wire(std.json.Cursor.new(std.bytes.of_str(Storage.ask(81, one(path))))) catch { _ => .None }; v }
+pub fn Storage.remove(path: str) -> bool needs { Storage } { Storage.ask(82, one(path)) == "true" }
+/// An address that works for so many seconds
+pub fn Storage.url(path: str, seconds: u32) -> str needs { Storage } { text_of(Storage.ask(83, "${one(path)},$seconds")) }
+
+/// ---- work for later: a function with @job("letters") does it ----
+pub service Queue { fn ask(what: u32, args: str) -> str }
+pub layer Queue.Live: Queue needs { Host } { fn ask(what: u32, args: str) -> str { told(what, args) } }
+/// Gives the number of the job
+pub fn Queue.add<T: Wire>(job: str, v: T) -> i64 needs { Queue } { std.num.parse_i64(Queue.ask(95, "${one(job)},${json(v)}")) catch { _ => 0 } }
+
+/// ---- a line for the developer, in the terminal ----
+pub service Log { fn ask(what: u32, args: str) -> str }
+pub layer Log.Live: Log needs { Host } { fn ask(what: u32, args: str) -> str { told(what, args) } }
+pub fn Log.write(text: str) needs { Log } { let _ = Log.ask(98, one(text)) }
+
+/// ---- what .env or the environment says ----
+pub service Env { fn ask(what: u32, args: str) -> str }
+pub layer Env.Live: Env needs { Host } { fn ask(what: u32, args: str) -> str { told(what, args) } }
+pub fn Env.get(name: str) -> str needs { Env } { text_of(Env.ask(99, one(name))) }
+

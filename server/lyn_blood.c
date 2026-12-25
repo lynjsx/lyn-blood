@@ -58,6 +58,9 @@ typedef struct Call {
     LynBuf       out, said, asked;
     int          what;                /* what `out` is: 1 HTML, 2 JSON */
     bool         failed;              /* the function ended with a failure: `said` has its text */
+    int          status;              /* what the visitor gets for it; 0: 500 */
+    bool         left;                /* the answer is there already: a redirect, or "not found" */
+    char         at[600];             /* where the app asked for what can't be done: "ui/pages/Index.lynb:12" */
 } Call;
 static _Thread_local Call *g_call;
 static _Thread_local char *g_spare;   /* a small stack to stop on, when the thread's own is full */
@@ -184,6 +187,7 @@ bool lyn_guard_signal(int sig, siginfo_t *info, void *context) {
 static void host_out(uint32_t what, const uint8_t *p, size_t n) {
     Call *c = g_call;
     if (!c) return;
+    if (what == 5) { c->status = p ? (int)strtol((char[12]){n > 0 ? (char)p[0] : 0, n > 1 ? (char)p[1] : 0, n > 2 ? (char)p[2] : 0}, NULL, 10) : 0; return; }
     if (what == 1 || what == 2) { c->what = (int)what; lynbuf_append(&c->out, (const char *)p, n); }
     else { c->failed = true; lynbuf_append(&c->said, (const char *)p, n); }
 }
@@ -216,6 +220,16 @@ static uint64_t island(LynReqCtx *rc, const char *comp) {
     return (uint64_t)++rc->island_seq;
 }
 
+#include "lyn_services.h"
+
+/* The call ends here. (Blood's frames below this one are let go as by a trap) */
+static _Noreturn void leave(Call *c, const char *why) {
+    if (why) { lynbuf_free(&c->said); lynbuf_init(&c->said); lynbuf_append(&c->said, why, strlen(why)); g_why = lyn_pstr(lyn_strdup(why)); }
+    else c->left = true;
+    g_lib.stop();
+    abort();
+}
+
 static uint64_t host_ask(uint32_t what, const uint8_t *p, size_t n) {
     Call *c = g_call;
     if (!c) return 0;
@@ -224,7 +238,24 @@ static uint64_t host_ask(uint32_t what, const uint8_t *p, size_t n) {
     switch (what) {
         case 1: r = may_draw(c->rc, text); break;
         case 2: r = island(c->rc, text); break;
-        default: break;
+        default: {
+            char why[700] = "";
+            LynVal *a = lyn_json_parse(text, NULL, 0);
+            free(text);
+            if (what == 9) {
+                snprintf(c->at, sizeof(c->at), "%s", lyn_as_str(lyn_arr_get(a, 0), ""));
+                snprintf(why, sizeof(why), "%s", lyn_as_str(lyn_arr_get(a, 1), ""));
+                lyn_free(a);
+                leave(c, why);
+            }
+            lynbuf_free(&c->asked);
+            lynbuf_init(&c->asked);
+            const LynServed s = lyn_serve_app(c->rc, what, a, &c->asked, why, sizeof(why));
+            lyn_free(a);
+            if (s == LYN_LEFT) leave(c, NULL);
+            if (s == LYN_DENIED) { lynbuf_append(&c->asked, why, strlen(why)); return (uint64_t)1 << 63 | c->asked.len; }
+            return c->asked.len;
+        }
     }
     free(text);
     return r;
@@ -257,9 +288,15 @@ static void tell(Call *c, int r) {
     int line = 0;
     bool there = false;
     if (r == 3) { snprintf(what, sizeof(what), "%s", c->said.data ? c->said.data : "A value has the wrong form"); lyn_throw_at(422, what, NULL, 0); return; }
+    if (c->left && r != 1) return;
+    if (r == 2 && c->status) { lyn_throw_at(c->status < 400 || c->status > 599 ? 422 : c->status, c->said.data ? c->said.data : "", NULL, 0); return; }
     if (r == 2) snprintf(what, sizeof(what), "%s", c->said.data && *c->said.data ? c->said.data : "The function ended with a failure");
     else if (g_lib.trap_code() == 90) snprintf(what, sizeof(what), "%s", g_why ? g_why : "The call was stopped");
-    else {
+    if (c->at[0] && c->rc && c->rc->app) {
+        char *colon = strrchr(c->at, ':');
+        if (colon) { line = atoi(colon + 1); snprintf(at, sizeof(at), "%s/%.*s", c->rc->app->root_dir, (int)(colon - c->at), c->at); there = true; }
+    }
+    if (r != 2 && g_lib.trap_code() != 90) {
         const char *m = g_lib.trap_msg ? g_lib.trap_msg() : NULL;
         snprintf(what, sizeof(what), "%s", m && *m ? m : "The program stopped itself");
         there = place_of(what, at, sizeof(at), &line);
