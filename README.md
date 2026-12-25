@@ -36,7 +36,8 @@ This is a whole page: the file `ui/pages/Tickets.lynb` is the address `/tickets`
 - The server draws the page. The browser gets JavaScript only for the parts that change.
 - `state` makes a value that the page follows, and nothing else does. It reads as a plain value; a handler changes it.
 - Handlers, and what is made of state in markup, are Blood, too. They run in the browser with the same result as on the server, whole numbers beyond 2^53 included. What can't is a compile error that says so.
-- `order_tickets(quantity)` in a handler asks the server. A function can be called from the browser because the browser's code calls it, and no other can: `open_tickets` above isn't reachable, and `lynb list` says what is. `@auth`, `@permission("key")` or `@rate_limit("10/60s")` above a function say who may.
+- `order_tickets(quantity)` in a handler asks the server. A function that markup calls runs in the browser if it can, and on the server if it can't (it reads the database, or has a guard). A function can be called from outside because the browser's code asks for it, and no other can: `open_tickets` above isn't reachable, and `lynb list` says what is. `@auth`, `@permission("key")` or `@rate_limit("10/60s")` above a function say who may.
+- The database, accounts, sessions, mail, files, cache and jobs are services of Blood: `Db.all("SELECT ...", ())` in a function, and the compiler writes the `needs`. In `lynb test` each test block gets a database of its own in memory.
 - Values of the server go to the page only where the browser's code reads them, field by field, and only when the conditions around them hold there.
 - Blood's compiler checks all of it, and its messages name the line in the `.lynb` file.
 - A trap, an overflow, an endless loop or endless recursion ends one request, not the server.
@@ -49,8 +50,12 @@ You need Blood **0.0.23**, exactly that one, on the `PATH` ([blood-lang.org](htt
 git clone https://github.com/lynjsx/lyn-blood
 cd lyn-blood
 make                          # makes bin/lynb
-./bin/lynb serve my-app       # a folder with ui/pages/Index.lynb in it: http://127.0.0.1:8080
+./bin/lynb new my-app         # sign-up, sign-in and a dashboard; --minimal, --api and --saas make other ones
+./bin/lynb migrate my-app
+./bin/lynb serve my-app       # http://127.0.0.1:8080
 ```
+
+`examples/board` and `examples/site` are there to try and to read: `./bin/lynb serve examples/board`.
 
 `./bin/lynb help` names the other commands. The tests need Node.js 22 or newer, for the browser's side:
 
@@ -61,14 +66,22 @@ make test
 
 ## What works, and what doesn't yet
 
-Works, with tests: pages from files; components inside of components; state, handlers, attributes and text that follow it; `if`, `for` and `match` that follow it; calls of server functions with exact numbers; errors at their place in the source; stopping code that went wrong.
+Works, with tests:
+
+- pages from files, with values from their address, layouts and a page for wrong addresses; components with values, handlers and markup of their own, drawn by the server or by the browser
+- state, `context` (a state that the whole page shares), handlers, attributes and text that follow it; `if`, `for`, `match` and an early `return` that follow it
+- calls of server functions with exact numbers, refusals (`Refused`) that a handler can catch, endpoints with `@route`
+- the services `Db` (SQLite), `Page`, `Request`, `Auth`, `Session`, `Cache`, `Mail`, `Storage`, `Queue` with `@job`, `Log`, `Env`; `@schedule`; `@service` with a process of its own
+- `lynb new`, `serve`, `check`, `test`, `build`, `list`, `migrate`, `make:page`, `make:component`, `make:migration`
+- Lyn Studio and Lyn Admin (`@admin`)
+- errors at their place in the source; stopping code that went wrong; some 11,000 results of the browser compared with those of the server
 
 Not there yet:
 
-- a component inside of a part that the browser draws, a component's own handlers as properties, `context`, `live`, `call`, and an early `return` that depends on state: each is a compile error that says so
-- the database service `Db`, `Page`, sign-in from an app, sessions, jobs and the rest of the services: the server has them, an app in Blood can't reach them yet
-- `lynb new`, `make`, `test` and the language server; examples and guides
-- Lyn Studio and Lyn Admin open while developing, but still speak of another language in some places
+- `live`, `call`, middleware of an app, gates, migrations in Blood, social sign-in, file uploads
+- a value from the database other than through SQL; PostgreSQL and MySQL are in the server, but nobody tried them from Blood
+- in the browser's code: closures over what the server is asked for, `sort_by`, methods of an app's own types, texts of bytes. Each is a compile error that says so
+- the language server for editors, a component kit, most guides
 - Linux wasn't tried; Windows doesn't work
 
 ## License

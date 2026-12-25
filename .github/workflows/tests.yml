@@ -1,0 +1,55 @@
+# Builds Lyn for Blood and runs its tests. Blood is one exact version: another one may not compile it.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: 0.0.23
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            untried: false
+          - os: ubuntu-24.04 # nobody has made it work on Linux yet: these say how far it comes
+            untried: true
+          - os: ubuntu-24.04-arm
+            untried: true
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.untried }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: SQLite
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev sqlite3
+      - name: Blood
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$BLOOD_VERSION" --root "$HOME/.blood"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood -V
+      - run: npm ci --ignore-scripts
+      - run: make
+      - run: make test
