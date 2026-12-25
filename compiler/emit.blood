@@ -82,6 +82,16 @@ fn Project.names(pr: Project, file: u64, at: u64, end: u64, mut l: Vec<(u64, u64
         let t = next_token(src, i) catch { _ => break }
         if t.end <= i || t.k is .End { break }
         i = t.end
+        if t.k is .Text && src.byte(t.at) == '"' {
+            // "${..}": there are names in it
+            let j = t.at + 1
+            while j < t.end {
+                if src.byte(j) == '\\' || (src.byte(j) == '$' && byte_at(src, j + 1) == '$') { j += 2; continue }
+                if src.byte(j) == '$' && byte_at(src, j + 1) == '{' { let e = hole_end(src, j + 1) catch { _ => break }; pr.names(file, j + 2, e - 1, mut l); j = e; continue }
+                j += 1
+            }
+            continue
+        }
         if t.k is .Name && (t.at == 0 || src.byte(t.at - 1) != '.') {
             let w = src[t.at..t.end].clone()
             if has(OURS, w) && pr.find("$ns.$w") is .None { l.push((t.at, t.at, "lyn.")); if w == "Db" { pr.db_call(file, t.at, end, mut l) } }
