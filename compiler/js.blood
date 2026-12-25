@@ -310,7 +310,8 @@ fn Cx.call(mut cx: Cx, pr: Project, i: u64, n: Node) -> str fails { Wrong } {
     let p = pr.files[cx.file].p
     if cx.callee(pr, n) is .Some(d) {
         // as in Lyn PHP: what markup calls runs in the browser if it can; a handler asks the server
-        if !cx.handler && cx.runs_here(pr, d) { return cx.own(pr, n, d)? }
+        // (a method can't be asked for: the browser runs it, in a handler, too)
+        if (!cx.handler || pr.decls[d].name.contains(".")) && cx.runs_here(pr, d) { return cx.own(pr, n, d)? }
         return cx.ask(pr, n, d)?
     }
     let f = p.nodes[n.a]
@@ -392,7 +393,7 @@ fn Cx.runs_here(mut cx: Cx, pr: Project, d: u64) -> bool {
     for h in cx.helpers { if h.0 == d { return h.1 != "-" } }
     let q = pr.decls[d]
     let at = cx.helpers.len()
-    let can = q.body != 0 && !q.comp && !q.generic && !q.changes && q.marks.len() == 0 && q.needs.len() == 0 && q.fails.len() == 0 && !q.name.contains(".") && q.ret != "()"
+    let can = q.body != 0 && !q.comp && !q.generic && !q.changes && q.marks.len() == 0 && q.needs.len() == 0 && q.fails.len() == 0 && q.ret != "()"
     cx.helpers.push((d, if can { "" } else { "-" }))
     if !can { return false }
     let h = Cx.new(pr, d, true)
@@ -422,9 +423,11 @@ fn Cx.own(mut cx: Cx, pr: Project, n: Node, d: u64) -> str fails { Wrong } {
     let f = pr.decls[d]
     let l: Vec<str> = []
     for q in f.params { let _ = q; l.push("") }
+    let first: u64 = 0 // t.price() is Tea.price(t)
+    if f.name.contains(".") && !cx.by_type(pr, n) { first = 1; if l.len() > 0 { l[0] = cx.js(pr, p.nodes[n.a].a)? } }
     for j in 0..n.n {
         let k = p.nodes[p.kids[n.list + j]]
-        let at = j
+        let at = j + first
         let v = p.kids[n.list + j]
         if k.k is .Label { at = 99; v = k.a; for q in 0..f.params.len() { if f.params[q].name == p.src[k.s..k.e] { at = q } } }
         if at >= l.len() { fail wrong_at(k, "${f.name} doesn't take this value") }
@@ -446,7 +449,7 @@ fn Cx.ask(mut cx: Cx, pr: Project, n: Node, d: u64) -> str fails { Wrong } {
     let shown = cx.asks == n.at + 1
     if !cx.handler && !shown { fail wrong_at(n, "${f.name}(...) runs on the server, and here its answer would depend on state. Show it as it is, {${f.name}(...)}, go through it, for x in ${f.name}(...), or ask for it in a handler and keep the answer in a state") }
     cx.asks = 0
-    if f.name.contains(".") { fail wrong_at(n, "${f.name} is a method: the browser's code can only ask the server for a function that stands alone") }
+    if f.name.contains(".") { fail wrong_at(n, "The browser can't run ${f.name}, because it changes its value, fails or needs the server, and it can only ask the server for a function that stands alone") }
     if f.generic { fail wrong_at(n, "${f.name} has a type to be filled in: the browser's code can't ask for it") }
     if n.n > f.params.len() { fail wrong_at(n, "${f.name} takes ${f.params.len()} values, here are ${n.n}") }
     let l: Vec<str> = []

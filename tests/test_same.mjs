@@ -41,6 +41,9 @@ const PIECES = [
   'let l: Vec<Point> = [Point { x: 1, y: Some2 { z: 1.0 } }]; l[0].x = 6; let m = l.clone(); m[0].x = 7; out = "${l[0].x}${m[0].x}"',
   'let a: u64 = 5; let b: u64 = { let c = a * 2; c + 1 }; out = "$b"',
   'let t = (1u64, "x"); out = "${t.0}${t.1}"',
+  'let p = Point { x: 3, y: Some2 { z: 2.5 } }; out = "${p.sum(4)} ${Point.sum(p, 2)} ${p.at(9)}"',
+  'let p = Point { x: 3, y: Some2 { z: 2.5 } }; out = "${p.sum(18446744073709551615)}"',
+  'let s: Shape = .Box { w: 2, h: 3 }; let l: Vec<Shape> = [s, .Dot]; for x in l { out.push("${x.area()} ") }',
   'let a = 5u64; a -= 6; out = "$a"',
   'let a = 7i64; out = "${a / 2} ${-a / 2} ${a % 3} ${-a % 3}"',
 ];
@@ -69,6 +72,9 @@ PIECES.forEach((b, k) => {
 const count = v => `<input id="${v}" onInput={(e) => ${v} = e.target.value.len()} />`;
 const s = await serve(app('same', { 'ui/pages/Index.lynb': `struct Some2 { z: f64 }
 struct Point { x: u64, y: Some2 }
+fn Point.sum(p: Point, k: u64) -> u64 { p.x * k + 1 }
+fn Point.at(p: Point, x: u64) -> str { let q = p.clone(); q.x = x; "\${q.x} \${p.x}" }
+fn Shape.area(s: Shape) -> u64 { match s { .Dot => 0, .Box { w, h } => w * h, .Named(_, k) => k } }
 enum Shape { Dot, Box { w: u64, h: u64 }, Named(str, u64) }
 ${fns.join('\n')}
 

@@ -471,6 +471,11 @@ pub fn first_of(ty: str) -> str {
     if is_vec(ty) { "[]" } else if is_option(ty) { ".None" } else if is_int(ty) { "0" } else { match ty { "str" => "\"\"", "f64" => "0.0", "bool" => "false", "()" => "()", _ => "" } }
 }
 
+/// Tea.price(t), and not t.price()
+pub fn Cx.by_type(cx: Cx, pr: Project, n: Node) -> bool {
+    let head = cx.path(pr, n.a)
+    head != "" && cx.find(head.split(".")[0], cx.n(pr, n.a).at) is .None && pr.lookup(cx.ns, head) is .Some(_)
+}
 /// The function of the app that a call means: by its name, or as a method of a type of the app
 pub fn Cx.callee(cx: Cx, pr: Project, n: Node) -> Option<u64> {
     let p = pr.files[cx.file].p
