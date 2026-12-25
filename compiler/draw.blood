@@ -860,6 +860,7 @@ fn Cx.steady(cx: Cx, pr: Project, i: u64, under: bool) fails { Wrong } {
     }
     let below_ = under || ((n.k is .If || n.k is .While || n.k is .For || n.k is .Match) && cx.live(pr, n.a))
     if n.k is .Closure || n.k is .Arrow { return }
+    if n.k is .Call && p.src[n.at..n.end].starts_with("Page.") && (under || cx.live(pr, i)) { fail wrong_at(n, "This would depend on state, but the line runs once, on the server, and the page would keep what it said first. In a handler, Page.title(...) and Page.go(...) work at that moment") }
     if n.k is .Call { let f = p.nodes[n.a]; if f.k is .Field { if cx.var_of(pr, f.a) is .Some(v) { if (cx.vars[v].what is .State || below_) && has(["push", "insert", "remove", "clear", "pop", "swap_remove", "truncate", "reverse", "sort"], p.src[f.s..f.e]) { fail wrong_at(n, "${cx.vars[v].name} would depend on state, but this line runs once, on the server") } } } }
     for k in below(p, i) { cx.steady(pr, k, below_)? }
 }

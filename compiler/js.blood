@@ -330,6 +330,7 @@ fn Cx.call(mut cx: Cx, pr: Project, i: u64, n: Node) -> str fails { Wrong } {
     let of = cx.ty(pr, f.a)
     if of == "" && cx.var_of(pr, f.a) is .None {
         let whole = cx.path(pr, n.a)
+        if whole == "Page.title" && cx.handler && n.n == 1 { return "(document.title=${cx.js(pr, p.kids[n.list])?})" }
         if whole == "Page.go" && cx.handler && n.n == 1 { return "__lyn.navigate(${cx.js(pr, p.kids[n.list])?})" }
         if whole != "" { fail wrong_at(n, "$whole(...) is a matter of the server. Put it into a function, and call that") }
     }

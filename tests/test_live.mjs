@@ -97,6 +97,15 @@ for (const [line, want] of [
   r = await run(['check', page(line)]);
   check(r.code !== 0 && want.test(r.out) && /Index\.lynb:7/.test(r.out), line, r.out);
 }
+for (const line of ['Page.title("$n")', 'if n > 1 { Page.redirect("/x") }', 'let t = "$n"; Page.title(t)']) {
+  r = await run(['check', page(line)]);
+  check(r.code !== 0 && /the line runs once, on the server/.test(r.out) && /Index\.lynb:7/.test(r.out), `${line} would stay as it was`, r.out);
+}
+const titled = await serve(app('titled', { 'ui/pages/Index.lynb': 'fn Index() -> Node { let n = state(1u64); Page.title("One"); return <button onClick={() => { n += 1; Page.title("$n") }}>{n}</button> }\n' }));
+const t = await open(titled, '/');
+await t.click('button');
+same([t.window.document.title, t.errors], ['2', []], 'in a handler, Page.title changes the title');
+t.close(); titled.stop();
 const wrong = app('live-rule', { 'app/boot.lynb': '@boot\nfn rules() { Live.allow("a", "everybody") }\n', 'ui/pages/Index.lynb': 'fn Index() -> Node { <p>x</p> }\n' }, { sources: ['ui', 'app'] });
 const w = await serve(wrong);
 await sleep(100);
