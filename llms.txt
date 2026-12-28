@@ -1,6 +1,6 @@
 # Lyn for Blood
 
-> Web pages with state, written in Blood 0.0.23: markup inside of Blood functions, handlers beside it, server functions called like any other. Files end in `.lynb` (or `.lblood`), the command is `lynb`. Version 0.1.0, incubating: not released, not security-reviewed.
+> Web pages with state, written in Blood 0.0.25: markup inside of Blood functions, handlers beside it, server functions called like any other. Files end in `.lynb` (or `.lblood`), the command is `lynb`. Version 0.1.0, incubating: not released, not security-reviewed.
 
 Read this whole file before you write an app. Every snippet here is compiled by the tests.
 

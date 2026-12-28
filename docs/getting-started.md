@@ -2,7 +2,7 @@
 
 You need
 
-- [Blood](https://blood-lang.org) **0.0.23**, exactly that one, with `blood` on the `PATH`,
+- [Blood](https://blood-lang.org) **0.0.25**, exactly that one, with `blood` on the `PATH`,
 - a C compiler and `make`,
 - SQLite with its headers (`libsqlite3-dev` on Debian and Ubuntu; macOS has it).
 

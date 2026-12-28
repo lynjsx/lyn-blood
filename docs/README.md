@@ -1,6 +1,6 @@
 # Guides
 
-Lyn for Blood is **incubating**: version 0.1.0, not released, not security-reviewed. It needs exactly Blood 0.0.23, which is itself an early preview.
+Lyn for Blood is **incubating**: version 0.1.0, not released, not security-reviewed. It needs exactly Blood 0.0.25, which is itself an early preview.
 
 - [Getting started](getting-started.md): installing it, a first app, how a project is laid out.
 - [Components](components.md): markup, state, handlers, and what runs where.
