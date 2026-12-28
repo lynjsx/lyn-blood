@@ -2,7 +2,7 @@
 
 Web pages with state, written in [Blood](https://blood-lang.org): markup in a Blood function, handlers beside it, and functions of the server that the page calls like any other.
 
-**Version 0.1.0, incubating, in development. There is no release, it is not security-reviewed, and everything may change.** It needs exactly Blood 0.0.23, which is itself an early preview that changes almost every day. It is a port of [Lyn](https://lynjsx.com); [Lyn for PHP](https://github.com/lynjsx/lyn-php) decides what each part of it means.
+**Version 0.1.0, incubating, in development. There is no release, it is not security-reviewed, and everything may change.** It needs exactly Blood 0.0.25, which is itself an early preview that changes almost every day. It is a port of [Lyn](https://lynjsx.com); [Lyn for PHP](https://github.com/lynjsx/lyn-php) decides what each part of it means.
 
 ```blood ui/pages/Tickets.lynb
 struct Ticket { id: u64, name: str }
@@ -44,7 +44,7 @@ This is a whole page: the file `ui/pages/Tickets.lynb` is the address `/tickets`
 
 ## Try it
 
-You need Blood **0.0.23**, exactly that one, on the `PATH` ([blood-lang.org](https://blood-lang.org), [source](https://github.com/anomalyco/blood)), a C compiler, `make`, and SQLite with its headers. So far it was only tried on macOS with Apple silicon.
+You need Blood **0.0.25**, exactly that one, on the `PATH` ([blood-lang.org](https://blood-lang.org), [source](https://github.com/anomalyco/blood)), a C compiler, `make`, and SQLite with its headers. So far it was only tried on macOS with Apple silicon.
 
 ```bash
 git clone https://github.com/lynjsx/lyn-blood

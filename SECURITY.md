@@ -1,6 +1,6 @@
 # Security policy
 
-Lyn for Blood 0.1.0 is **incubating: in development, not released, not security-reviewed**. Don't put it on the internet. It needs exactly Blood 0.0.23, which is itself an early preview: its makers say that it isn't ready for production.
+Lyn for Blood 0.1.0 is **incubating: in development, not released, not security-reviewed**. Don't put it on the internet. It needs exactly Blood 0.0.25, which is itself an early preview: its makers say that it isn't ready for production.
 
 ## Reporting a vulnerability
 

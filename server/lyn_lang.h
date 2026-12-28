@@ -13,7 +13,7 @@
 /* What the compiler writes in the cache folder (lyn_clear.c says how to read it). A new name there belongs in this list:
  * `clear` deletes nothing else in a folder that the app shares with others. */
 #define LYN_CACHE_NAMES "app-#.*", "new-#-%.*", "blood/app/"
-#define LYN_BLOOD_VERSION "0.0.23" /* the only one: Blood changes every day, and 0.0.24 may not build this */
+#define LYN_BLOOD_VERSION "0.0.25" /* the only one: Blood changes every day, and the next one may not build this */
 #define LYN_FILES_UPPER true               /* do the files of pages begin with a capital? */
 
 /* What the shared core says in C elsewhere (lyn_names.h says what each is) */

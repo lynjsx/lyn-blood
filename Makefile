@@ -1,4 +1,4 @@
-# Lyn for Blood: make, make test, make clean. Needs a C compiler, SQLite and exactly Blood 0.0.23 (see README.md)
+# Lyn for Blood: make, make test, make clean. Needs a C compiler, SQLite and exactly Blood 0.0.25 (see README.md)
 CC        ?= cc
 BLOOD     ?= blood
 UNAME_S   := $(shell uname -s)
@@ -20,7 +20,7 @@ build/obj:
 
 # Blood is a preview that changes from day to day: another version may not build this
 build/blood-version: | build/obj
-	@v=$$($(BLOOD) -V 2>/dev/null); case "$$v" in *0.0.23*) echo "$$v" > $@ ;; *) echo "Lyn needs exactly Blood 0.0.23, and here is: $${v:-none}. README.md says where it is from" >&2; exit 1 ;; esac
+	@v=$$($(BLOOD) -V 2>/dev/null); case "$$v" in *0.0.25*) echo "$$v" > $@ ;; *) echo "Lyn needs exactly Blood 0.0.25, and here is: $${v:-none}. README.md says where it is from" >&2; exit 1 ;; esac
 
 build/obj/%.o: server/%.c $(C_HDRS) | build/obj
 	$(CC) $(CFLAGS) -c $< -o $@
