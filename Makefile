@@ -19,7 +19,7 @@ build/obj:
 	@mkdir -p build/obj bin
 
 # Blood is a preview that changes from day to day: another version may not build this
-build/blood-version: | build/obj
+build/blood-version: Makefile | build/obj
 	@v=$$($(BLOOD) -V 2>/dev/null); case "$$v" in *0.0.25*) echo "$$v" > $@ ;; *) echo "Lyn needs exactly Blood 0.0.25, and here is: $${v:-none}. README.md says where it is from" >&2; exit 1 ;; esac
 
 build/obj/%.o: server/%.c $(C_HDRS) | build/obj
