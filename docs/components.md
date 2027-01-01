@@ -53,6 +53,7 @@ fn Notes(start: u64 = 0) -> Node {
 - Attributes: `class="big"`, `class={name}`, `disabled={n == 0}` (left out when false), `style`, `data-..`. Events begin with `on` and a capital: `onClick`, `onInput`, `onSubmit`, `onKeyDown`.
 - In a list, `key={x.id}` keeps the element with its row when rows move.
 - `<>..</>` holds several things without an element around them.
+- Rows may stand directly in a `<table>`, in a list or behind a condition: the browser puts a `<tbody>` around them, and they follow the state all the same. Write the `<tbody>` yourself when your CSS asks for it, as a table that is drawn in the browser has none but yours. What HTML doesn't allow, such as a `<div>` directly in a `<table>`, the browser puts somewhere else, and the console says so; a `<div>` in a `<p>` ends the `<p>`.
 
 ```blood ui/pages/Tasks.lynb
 enum Kind { Bug, Wish }
