@@ -244,8 +244,9 @@ static uint64_t host_ask(uint32_t what, const uint8_t *p, size_t n) {
         case 2: r = island(c->rc, text); break;
         default: {
             char why[700] = "";
-            LynVal *a = lyn_json_parse(text, NULL, 0);
+            LynVal *a = lyn_json_own(text, why, sizeof(why)); /* (the app's own: of any size) */
             free(text);
+            if (!a) leave(c, why);
             if (what == 100) { /* next.run(): the app is called again inside of this call */
                 lyn_free(a);
                 if (!c->next) leave(c, "next.run() belongs into a middleware, while it runs");
@@ -348,7 +349,9 @@ static char *call(LynReqCtx *rc, const LynApp *app, bool job, uint64_t kind, voi
 int lynb_depth(void) { int n = 0; for (Call *c = g_call; c; c = c->outer) n++; return n; }
 
 static LynVal *value_of(char *json) {
-    LynVal *v = json ? lyn_json_parse(json, NULL, 0) : NULL;
+    char why[200] = "";
+    LynVal *v = json && *json ? lyn_json_own(json, why, sizeof(why)) : NULL;
+    if (!v && *why) lyn_throw_at(500, why, NULL, 0);
     free(json);
     return v;
 }
