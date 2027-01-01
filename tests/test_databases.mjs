@@ -87,6 +87,10 @@ fn year() -> i32 {
 @public
 fn teas() -> Vec<Tea> { Db.all("SELECT id, name, stock, note FROM teas ORDER BY id", ()) }
 @public
+fn part(most: u64, skip: u64, more: i64) -> Vec<str> { Db.all("SELECT name FROM teas WHERE stock + ? >= ? ORDER BY id LIMIT ? OFFSET ?", (more, 1, most, skip)) }
+@public
+fn plus(a: i64, b: f64) -> str { let x = Db.value<i64>("SELECT 2 + ?", a) ?? 0; let y = Db.value<f64>("SELECT 0.5 + ?", b) ?? 0.0; "$x $y" }
+@public
 fn names() -> Vec<str> { Db.all("SELECT name FROM teas ORDER BY id", ()) }
 @public
 fn add(name: str) -> i64 fails { Refused } {
@@ -290,6 +294,7 @@ async function changes(s, kind, ok, is) {
   ok(a > 0 && b > a, 'the id of a new row', [a, b]);
   is((await call('add', 'Mint')).status, 409, 'a second one of the name: the app says what it says');
   is((await call('teas')).map(t => [t.id, t.name, t.stock, t.note]), [[a, 'Mint', 0, null], [b, 'Assam', 0, null]], 'rows as structs');
+  is([await call('part', 1, 1, 1), await call('part', 9, 0, 0), await call('plus', -5, 0.25)], [['Assam'], [], '-3 0.75'], 'values that are computed with, and for LIMIT');
   is(await call('ids'), [2, 1, 2, 0, 2, 1], 'how many rows changed; an id only where a row was added');
   is(await call('names'), ['Mint', 'Assam'], 'nothing of it stays');
   for (const [how, status] of [[1, 500], [2, 422], [3, 200], [4, 500]]) {
