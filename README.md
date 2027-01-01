@@ -44,7 +44,7 @@ This is a whole page: the file `ui/pages/Tickets.lynb` is the address `/tickets`
 
 ## Try it
 
-You need Blood **0.0.23**, exactly that one, on the `PATH` ([blood-lang.org](https://blood-lang.org), [source](https://github.com/anomalyco/blood)), a C compiler, `make`, and SQLite with its headers. So far it was only tried on macOS with Apple silicon.
+You need Blood **0.0.23**, exactly that one, on the `PATH` ([blood-lang.org](https://blood-lang.org), [source](https://github.com/anomalyco/blood)), a C compiler, `make`, and SQLite with its headers. The tests run on macOS with Apple silicon and on Linux (x86-64 and arm64).
 
 ```bash
 git clone https://github.com/lynjsx/lyn-blood
@@ -86,7 +86,7 @@ Not there yet:
 - a query builder: the database speaks SQL. PostgreSQL and MySQL are in the server, but nobody tried them from Blood
 - in the browser's code: closures over what the server is asked for, `Map`, texts of bytes. Each is a compile error that says so
 - a component kit
-- Linux wasn't tried; Windows doesn't work
+- Windows doesn't work
 
 ## License
 

@@ -6,7 +6,7 @@ You need
 - a C compiler and `make`,
 - SQLite with its headers (`libsqlite3-dev` on Debian and Ubuntu; macOS has it).
 
-Node.js is only needed for Lyn's own tests. So far Lyn for Blood was only tried on macOS with Apple silicon.
+Node.js is only needed for Lyn's own tests. The tests run on macOS with Apple silicon and on Ubuntu 24.04 (x86-64 and arm64).
 
 ```bash
 git clone https://github.com/lynjsx/lyn-blood

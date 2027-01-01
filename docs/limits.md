@@ -2,7 +2,7 @@
 
 Lyn for Blood is version 0.1.0: **incubating, not released, not security-reviewed, and everything may change**. It needs exactly **Blood 0.0.23**, itself an early preview, whose makers say that it isn't ready for production.
 
-It was only tried on macOS with Apple silicon. It is written for Linux, too, and nobody has tried that yet. Windows doesn't work.
+The tests run on macOS with Apple silicon and on Ubuntu 24.04 (x86-64 and arm64). Windows doesn't work.
 
 ## Not there
 

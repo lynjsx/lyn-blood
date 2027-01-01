@@ -21,16 +21,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-15
-            untried: false
-          - os: ubuntu-24.04 # nobody has made it work on Linux yet: these say how far it comes
-            untried: true
-          - os: ubuntu-24.04-arm
-            untried: true
+        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.untried }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
