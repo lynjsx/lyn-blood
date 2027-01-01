@@ -1,5 +1,7 @@
 /* What a visitor sends with a form: `file: Upload` in a function with @route (sdk/lyn/services.blood). The bytes stay with the
  * request, which lets them go when its answer is there, however the function ended; storage/ has what the function stores. */
+#define _DARWIN_C_SOURCE
+#define _GNU_SOURCE
 #include "lyn_blood.h"
 #include "lyn_crypto.h"
 #include "lyn_http.h"
