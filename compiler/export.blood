@@ -104,7 +104,7 @@ fn Project.params_json(pr: Project, d: Decl) -> str {
     for q in d.params {
         if out.len() > 1 { out.push(",") }
         let t: str = if is_option(q.ty) { elem_of(q.ty) } else { q.ty.clone() }
-        let kind: str = if is_int(t) { "int" } else if t == "f64" { "float" } else if t == "bool" { "bool" } else if t == "str" { "string" } else { "any" }
+        let kind: str = if is_int(t) { "int" } else if t == "f64" { "float" } else if t == "bool" { "bool" } else if t == "str" { "string" } else if t == "lyn.Upload" { "file" } else if t == "Vec<lyn.Upload>" { "files" } else { "any" }
         out.push("{\"name\":${quoted(q.name)},\"type\":\"$kind\",\"optional\":${q.first != 0 || is_option(q.ty)},\"nullable\":${is_option(q.ty)}")
         if is_int(t) { out.push(",\"bits\":${t[1..]},\"unsigned\":${t.starts_with("u")}") }
         if pr.find(t) is .Some(i) { if pr.decls[i].k is .Enum { let plain = true; let l: Vec<str> = []; for k in pr.decls[i].kinds { l.push(quoted(k.name)); if k.fields.len() > 0 { plain = false } }; if plain { out.push(",\"options\":[${std.text.join(l, ",")}]") } } }

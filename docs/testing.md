@@ -57,4 +57,4 @@ lynb test
 lynb test --only=letter    # those with this in their name
 ```
 
-Each test has a database of its own in memory, with the app's migrations. Sessions, accounts, letters, files and the cache are only remembered for the length of the test, jobs aren't run, and nothing of the real app is touched. Components can't be opened and clicked in a test yet.
+Each test has a database of its own in memory, with the app's migrations. Sessions, accounts, letters, files and the cache are only remembered for the length of the test, jobs aren't run, and nothing of the real app is touched. [A file that a visitor sends](uploads.md#in-tests) is made with `lyn.a_file(..)`. Components can't be opened and clicked in a test yet.

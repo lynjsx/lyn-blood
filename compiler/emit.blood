@@ -36,6 +36,14 @@ fn Project.reads(pr: Project, d: u64) -> (Vec<u64>, Vec<str>) {
         let whole = src[t.at..e].clone()
         let word = src[t.at..t.end].clone()
         for s in SERVICES { if (word == s.0 && whole != word && pr.find("$ns.$word") is .None || whole.starts_with("${s.1}.")) && !has(wants, s.1) { wants.push(s.1.clone()) } }
+        if whole == "call" && byte_at(src, e) == '(' {
+            // call(find_teas): only its name stands here
+            let s = e + 1
+            while is_space(byte_at(src, s)) { s += 1 }
+            let z = s
+            while is_word(byte_at(src, z)) || byte_at(src, z) == '.' { z += 1 }
+            if pr.lookup(ns, src[s..z]) is .Some(k) { if pr.decls[k].k is .Fn { calls.push(k) } }
+        }
         if byte_at(src, e) != '(' && byte_at(src, e) != '<' { if !(byte_at(src, t.at - 1) == '<' && pr.component(ns, whole) is .Some(_)) { continue } }
         if pr.lookup(ns, whole) is .Some(k) { if pr.decls[k].k is .Fn { calls.push(k) } }
         else if pr.component(ns, whole) is .Some(k) { calls.push(k) }
@@ -65,7 +73,7 @@ pub fn Project.infer(mut pr: Project) {
         let r = pr.reads(i)
         for x in pr.decls[i].needs { let s = service_of(x); if !has(r.1, s) { r.1.push(s) } }
         let web = pr.decls[i].comp
-        for q in pr.decls[i].params { if q.ty == "lyn.Next" { web = true } }
+        for q in pr.decls[i].params { if q.ty == "lyn.Next" { web = true }; if takes_file(q.ty) && !has(r.1, "lyn.Request") { r.1.push("lyn.Request") } }
         if web && !has(r.1, "lyn.Web") { r.1.push("lyn.Web") }
         pr.decls[i].wants = r.1
         calls.push(r.0)
@@ -311,6 +319,7 @@ struct Wires { done: Vec<str>, out: Map<str, str>, pains: Vec<(u64, Wrong)> }
 fn Wires.want(mut w: Wires, pr: Project, ty: str, file: u64, at: u64) {
     if ty == "" || is_plain(ty) || ty == "()" || ty == "#int" || ty == "lyn.Node" || has(w.done, ty) { return }
     w.done.push(ty.clone())
+    if ty == "lyn.Upload" { w.pains.push((file, Wrong { at, end: at + 1, text: "An Upload is a parameter of its own, in a function with @route: file: Upload, file: Option<Upload> or files: Vec<Upload>. What is kept of it is the path that file.store(..) gives" })); return }
     if ty.starts_with("lyn.Call<") { w.want(pr, elem_of(ty), file, at); return }
     if ty.starts_with("Vec<") || is_option(ty) {
         let e = elem_of(ty)
@@ -452,6 +461,11 @@ fn Project.travels(pr: Project, ty: str, depth: u64) -> bool {
     false
 }
 
+/// file: Upload, a file that isn't a must, or all files of a field
+pub fn takes_file(ty: str) -> bool { ty == "lyn.Upload" || ty == "Option<lyn.Upload>" || ty == "Vec<lyn.Upload>" }
+pub fn Decl.takes_files(d: Decl) -> bool { for q in d.params { if takes_file(q.ty) { return true } }; false }
+/// GET, POST, .. of its @route
+pub fn Decl.verb(d: Decl) -> str { if d.mark("route") is .Some(m) { if d.marks[m].args.len() > 1 { return d.marks[m].args[0].replace("\"", "") } }; "GET" }
 pub fn Decl.reachable(d: Decl) -> bool { d.used || d.around() || d.mark("route") is .Some(_) || d.mark("service") is .Some(_) || d.mark("admin") is .Some(_) || d.mark("job") is .Some(_) || d.mark("schedule") is .Some(_) || d.mark("boot") is .Some(_) }
 
 /// The two functions that the server calls. Everything goes through them: a number says what is meant
@@ -478,7 +492,11 @@ fn Project.main_file(mut pr: Project, mut w: Wires) -> str {
         for j in 0..d.params.len() {
             let q = d.params[j]
             if d.around() { args.push("lyn.Next.here()"); continue }
-            w.want(pr, q.ty, d.file, q.at)
+            if takes_file(q.ty) {
+                let how = "A file comes as a form to an address: @route(\"POST\", \"/photos\") above ${d.name}"
+                if !(d.mark("route") is .Some(_)) || d.verb() == "GET" { w.pains.push((d.file, Wrong { at: q.at, end: q.at + 1, text: how })) }
+                if d.used { w.pains.push((d.file, Wrong { at: q.at, end: q.at + 1, text: "${d.name} takes a file, which a handler sends with let sent = call(${d.name}) and sent.run(e.target.files[0])" })) }
+            } else { w.want(pr, q.ty, d.file, q.at) }
             args.push("a$j")
             if j + 1 < d.params.len() { args.push(", ") }
             before.push("let a$j: ${q.ty} = ")

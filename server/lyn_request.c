@@ -84,7 +84,8 @@ LynVal *lyn_http_request(const LynApp *app, const char *method, const char *targ
             fields = lyn_clone(lyn_obj_get(mp, "fields"));
             files  = lyn_clone(lyn_obj_get(mp, "files"));
             lyn_free(mp);
-        } else bad = 413;
+        } else if (strncmp(why, "NUL", 3) == 0) { wrong = "has a NUL in a name"; where = "form"; }
+        else bad = 413;
         for (size_t i = 0; fields && fields->type == LYN_OBJ && i < fields->u.o.len && !wrong; i++) {
             const LynKV *kv = &fields->u.o.entries[i];
             if ((wrong = lyn_text_wrong(kv->key, strlen(kv->key), false)) || (wrong = lyn_text_wrong(kv->val->u.s.ptr, kv->val->u.s.len, false))) where = "form";

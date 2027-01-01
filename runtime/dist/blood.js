@@ -32,13 +32,31 @@
       if (!asked.has(s)) asked.set(s, {});
       const all = asked.get(s), no = all[name] = (all[name] || 0) + 1;
       const put = (x) => { if (all[name] === no) s[name] = Object.assign({}, s[name], x); };
-      const q = ask();
-      put({ loading: true, status: "loading", error: "", code: 0 });
-      try { const data = await q; put({ data, loading: false, status: "success", code: 200 }); }
+      const q = ask((n) => put({ progress: n }));
+      put({ loading: true, status: "loading", error: "", code: 0, progress: 0 });
+      try { const data = await q; put({ data, loading: false, status: "success", code: 200, progress: 100 }); }
       catch (f) {
         put({ loading: false, status: "error", error: f.message, code: f.status || 0 });
         if (f.trap) throw f;
       }
+    },
+    // a function that takes files: a form to its address. tell(n) hears how much of it has gone out, in percent
+    send(method, url, fields, tell) {
+      const form = new FormData(), x = new XMLHttpRequest();
+      for (const [k, v] of fields) for (const one of isObj(v) && !(v instanceof Blob) ? Array.from(v) : [v]) if (one !== null && one !== undefined) form.append(k, one instanceof Blob ? one : String(one));
+      return new Promise((done, failed) => {
+        const no = (text, status) => failed(Object.assign(new Error(text), { status }));
+        x.open(method, url);
+        x.setRequestHeader("Accept", "application/json");
+        x.upload.onprogress = (e) => { if (e.lengthComputable && e.total) tell(Math.min(100, Math.round(e.loaded / e.total * 100))); };
+        x.onload = () => {
+          let r = null;
+          try { r = JSON.parse(x.responseText); } catch { /* not JSON */ }
+          if (x.status >= 200 && x.status < 300) done(r); else no(isObj(r) && typeof r.error === "string" ? r.error : x.status === 413 ? "The file is too large" : "HTTP " + x.status, x.status);
+        };
+        x.onerror = () => no("Could not reach the server", 0);
+        x.send(form);
+      });
     },
     // std.text.parse_u64 and its like: the whole text is the number, or it is a failure
     parse(s, t) {

@@ -27,7 +27,7 @@ pub fn Draw.begin(mut d: Draw, name: str) -> bool needs { Web } {
 fn Draw.inner_here(d: Draw) -> bool { d.frames[d.frames.len() - 1].inner }
 
 /// What a handler gets, by the names that the browser has for it
-pub struct Target { value: str = "", checked: bool = false, name: str = "", id: str = "", type: str = "", scrollTop: f64 = 0.0, scrollLeft: f64 = 0.0 }
+pub struct Target { value: str = "", checked: bool = false, name: str = "", id: str = "", type: str = "", scrollTop: f64 = 0.0, scrollLeft: f64 = 0.0, files: Vec<Upload> = [] }
 pub struct Event {
     target: Target = Target {}, currentTarget: Target = Target {}, key: str = "", code: str = "", type: str = "",
     ctrlKey: bool = false, shiftKey: bool = false, altKey: bool = false, metaKey: bool = false,
@@ -88,15 +88,15 @@ pub fn Asked.add<T: Wire>(mut a: Asked, v: T) { if a.args != "" { a.args.push(",
 pub fn Asked.key(a: Asked) -> str { "${a.name}:[${a.args}]" }
 
 /// let find = call(find_teas): a question on its way. A handler asks with find.run(...); the newest question counts
-pub struct Call<T> { data: T, loading: bool, error: str, status: str, code: u64 }
-pub fn Call.new<T>(move first: T) -> Call<T> { Call<T> { data: first, loading: false, error: "", status: "idle", code: 0 } }
+pub struct Call<T> { data: T, loading: bool, error: str, status: str, code: u64, progress: u64 }
+pub fn Call.new<T>(move first: T) -> Call<T> { Call<T> { data: first, loading: false, error: "", status: "idle", code: 0, progress: 0 } }
 impl<T: Wire> Wire for Call<T> {
     fn to_wire(x: Call<T>, mut out: str) {
         out.push("{\"data\":")
         x.data.to_wire(mut out)
         out.push(",\"loading\":${x.loading},\"error\":")
         x.error.to_wire(mut out)
-        out.push(",\"status\":\"${x.status}\",\"code\":${x.code}}")
+        out.push(",\"status\":\"${x.status}\",\"code\":${x.code},\"progress\":${x.progress}}")
     }
     fn from_wire(_c: std.json.Cursor) -> Call<T> fails { Unfit } { fail Unfit { at: "something other than a call, which stays on its page" } }
 }

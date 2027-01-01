@@ -369,7 +369,7 @@ fn Cx.drawn_body(mut cx: Cx, pr: Project, body: Node, mut init: str, mut states:
                 let first: str = if cx.vars[v].init != 0 { cx.js(pr, cx.vars[v].init)? } else { match first_of(elem_of(cx.vars[v].ty)) { ".None" | "()" => "null", w => w } }
                 let ask = false
                 for r in cx.runs { if r.0 == n.end { ask = true } }
-                init.push(if ask { "${cx.vars[v].js}={data:$first,loading:false,error:\"\",status:\"idle\",code:0};" } else { "${cx.vars[v].js}=$first;" })
+                init.push(if ask { "${cx.vars[v].js}={data:$first,loading:false,error:\"\",status:\"idle\",code:0,progress:0};" } else { "${cx.vars[v].js}=$first;" })
             } }
             if state { states = true; continue }
             let s = cx.tail(pr, k, "")?

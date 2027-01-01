@@ -8,6 +8,7 @@
 #include "lyn_crypto.h"
 #include "lyn_runtime.h"
 #include "lyn_runtime_files.h"
+#include "lyn_services.h"
 #include "lyn_devtools.h"
 #include "lyn_mesh.h"
 #include "lyn_middleware.h"
@@ -560,6 +561,13 @@ static LynVal *endpoint_args(const LynVal *params, char *err, size_t cap) {
         const char *name = lyn_obj_get_str(p, "name", ""), *s = req_param(name);
         const LynVal *in = body && body->type == LYN_OBJ ? lyn_obj_get(body, name) : NULL;
         LynVal *v = NULL;
+        const char *type = lyn_obj_get_str(p, "type", "");
+        if (strncmp(type, "file", 4) == 0) { /* file, files: what came with the form, and never what a body says of itself */
+            v = lyn_upload_args(lyn_cur_rc(), name, type[4] != '\0');
+            if (!v && !lyn_obj_get_bool(p, "optional", false)) { snprintf(err, cap, "%s is missing: a file, sent as a form", name); lyn_free(out); return NULL; }
+            lyn_arr_push(out, v ? v : lyn_null());
+            continue;
+        }
         if (s && *s) v = text_as(p, s);
         else if (in) v = in->type == LYN_STR ? text_as(p, in->u.s.ptr) : lyn_clone(in);
         else if ((s = req_query(name)) && *s) v = text_as(p, s);

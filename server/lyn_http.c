@@ -386,7 +386,11 @@ static void clean_file_name(char *name) {
         if ((unsigned char)*from < 0x20 || *from == 0x7f || strchr("\"<>|:*?", *from)) continue;
         if (to > name || (*from != '.' && *from != ' ')) *to++ = *from; /* (the first that stays: "<.htaccess" is .htaccess too) */
     }
-    *to = '\0';
+    /* A long one ends at 200 bytes, and with a whole character */
+    size_t n = (size_t)(to - name) < 200 ? (size_t)(to - name) : 200, k = n;
+    while (k && ((unsigned char)name[k - 1] & 0xC0) == 0x80) k--;
+    if (k && (unsigned char)name[k - 1] >= 0xC0 && n - (k - 1) < ((unsigned char)name[k - 1] >= 0xF0 ? 4u : (unsigned char)name[k - 1] >= 0xE0 ? 3u : 2u)) n = k - 1;
+    name[n] = '\0';
     if (!*name) memcpy(name, "file", 5);
 }
 
@@ -449,6 +453,11 @@ LynVal *lyn_parse_multipart(const char *content_type, const char *body, size_t b
         if (!hdr_end) {
             lyn_free(fields); lyn_free(files); lyn_free(res);
             if (err_buf) snprintf(err_buf, err_cap, "A part of the form has no end of its headers within 16 KB");
+            return NULL;
+        }
+        if (memchr(pos, '\0', (size_t)(hdr_end - pos))) {
+            lyn_free(fields); lyn_free(files); lyn_free(res);
+            if (err_buf) snprintf(err_buf, err_cap, "NUL in the head of a part");
             return NULL;
         }
         if (hdr_end) {

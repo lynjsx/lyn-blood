@@ -346,7 +346,8 @@ fn Cx.names(mut cx: Cx, pr: Project, i: u64, ty: str, from: u64, until: u64, ini
 }
 pub fn tuple_args(ty: str) -> Vec<str> { if ty.starts_with("(") { type_args("<${ty[1..(ty.len() - 1)]}>") } else { [] } }
 pub fn Project.kind_type(pr: Project, ty: str, kind: str, of: str) -> str {
-    if ty.starts_with("lyn.Call<") { return match of { "data" => elem_of(ty), "loading" => "bool", "error" | "status" => "str", "code" => "u64", _ => "" } }
+    if ty.starts_with("lyn.Call<") { return match of { "data" => elem_of(ty), "loading" => "bool", "error" | "status" => "str", "code" | "progress" => "u64", _ => "" } }
+    if ty == "lyn.Upload" { return match of { "name" | "kind" => "str", "size" => "u64", _ => "" } }
     if is_option(ty) { return if kind == "Some" { elem_of(ty) } else { "" } }
     if pr.find(ty) is .Some(d) {
         for f in pr.decls[d].fields { if f.name == of { return f.ty.clone() } }
@@ -454,7 +455,7 @@ pub fn Cx.path(cx: Cx, pr: Project, i: u64) -> str {
 }
 
 fn event_type(name: str) -> str {
-    if has(["target", "currentTarget"], name) { "Event" } else if has(["checked", "ctrlKey", "shiftKey", "altKey", "metaKey"], name) { "bool" } else if has(["value", "key", "code", "name", "id", "type"], name) { "str" } else if has(["clientX", "clientY", "offsetX", "offsetY", "deltaY", "button", "scrollTop", "scrollLeft"], name) { "f64" } else { "" }
+    if has(["target", "currentTarget"], name) { "Event" } else if name == "files" { "Vec<lyn.Upload>" } else if has(["checked", "ctrlKey", "shiftKey", "altKey", "metaKey"], name) { "bool" } else if has(["value", "key", "code", "name", "id", "type"], name) { "str" } else if has(["clientX", "clientY", "offsetX", "offsetY", "deltaY", "button", "scrollTop", "scrollLeft"], name) { "f64" } else { "" }
 }
 
 /// find.run(...), where find is a call(find_teas): the function it asks

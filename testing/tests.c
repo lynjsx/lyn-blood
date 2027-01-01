@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include "kinds.h"
 
 typedef struct { char *p; size_t n, cap; } Text;
 typedef struct { char *key, *value; } Pair;
@@ -15,6 +16,8 @@ static _Thread_local Text answer, mails;
 static _Thread_local Pair kept[512];
 static _Thread_local int kept_n;
 static _Thread_local long long account;
+static _Thread_local struct { char *name; uint8_t *data; size_t n; } sent[64]; /* files, as lyn.a_file(..) makes them */
+static _Thread_local int sent_n;
 
 static void add(Text *t, const char *s, size_t n) {
     if (t->n + n + 1 > t->cap) { t->cap = (t->n + n + 1) * 2; t->p = realloc(t->p, t->cap); if (!t->p) abort(); }
@@ -59,6 +62,8 @@ static uint64_t failed(const char *why) {
 void lynt_begin(void) {
     for (int i = 0; i < kept_n; i++) { free(kept[i].key); free(kept[i].value); }
     kept_n = 0;
+    for (int i = 0; i < sent_n; i++) { free(sent[i].name); free(sent[i].data); }
+    sent_n = 0;
     account = 0;
     mails.n = 0;
     if (db) sqlite3_close(db);
@@ -164,11 +169,57 @@ static Pair *find(int area, const char *key, int make) {
     return &kept[kept_n++];
 }
 
+/* 118 the name of a file, 119 its bytes: then it is there as a form would bring it */
+static uint64_t make_file(uint32_t what, const uint8_t *in, size_t n) {
+    if (what == 118) {
+        if (sent_n == 64) return failed("A test has at most 64 files");
+        sent[sent_n].name = strndup((const char *)in, n);
+        sent[sent_n].data = NULL;
+        sent[sent_n++].n = 0;
+        return say("true");
+    }
+    const int i = sent_n - 1;
+    sent[i].data = malloc(n + 1);
+    memcpy(sent[i].data, in, n);
+    sent[i].n = n;
+    char b[120];
+    answer.n = 0;
+    adds(&answer, "{\"name\":");
+    add_json(&answer, sent[i].name, strlen(sent[i].name));
+    snprintf(b, sizeof(b), ",\"kind\":\"%s\",\"size\":%zu,\"at\":%d}", lyn_kind_of(in, n), n, i);
+    adds(&answer, b);
+    return answer.n;
+}
+/* 110 to 113 are those of server/lyn_upload.c; what is stored is remembered like other files of a test */
+static uint64_t ask_file(uint32_t what, const char *p) {
+    const long i = strtol(p, (char **)&p, 10);
+    if (i < 0 || i >= sent_n || !sent[i].data) return failed("This file isn't there");
+    if (what == 110) { answer.n = 0; add(&answer, (const char *)sent[i].data, sent[i].n); return answer.n; }
+    const char *kind = lyn_kind_of(sent[i].data, sent[i].n);
+    char ending[12], path[1200];
+    lyn_kind_ending(kind, sent[i].name, ending);
+    if (what == 113) { answer.n = 0; adds(&answer, ending); return answer.n; }
+    if (*p == ',') p++;
+    char *to = a_text(&p);
+    if (what == 111) snprintf(path, sizeof(path), "%.1000s%s%032d.%s", to, *to ? "/" : "", kept_n, ending); else snprintf(path, sizeof(path), "%.1000s", to);
+    free(to);
+    if (!*path || strstr(path, "..")) return failed("No path leads out of storage/");
+    Pair *k = find(8, path, 1);
+    Text t = {0};
+    if (strncmp(kind, "text/", 5) == 0) add_json(&t, (const char *)sent[i].data, sent[i].n); else adds(&t, "\"\"");
+    if (k) { free(k->value); k->value = t.p; }
+    answer.n = 0;
+    adds(&answer, path);
+    return answer.n;
+}
+
 uint64_t lynt_ask(uint32_t what, const uint8_t *in, size_t n) {
+    if (what >= 118) return make_file(what, in, n);
     Text t = {0};
     add(&t, (const char *)in, n);
     if (what >= 10 && what < 20) { uint64_t r = ask_db(what, t.p); free(t.p); return r; }
     const char *p = t.p + 1;
+    if (what >= 110) { uint64_t r = ask_file(what, p); free(t.p); return r; }
     char *a = *p == '"' ? a_text(&p) : strdup("");
     if (*p == ',') p++;
     char *end = t.p + t.n - 1; /* the ] */

@@ -67,6 +67,7 @@ static LynServed ask_db(LynDb *db, uint32_t what, const LynVal *a, LynBuf *out, 
 
 LynServed lyn_serve_app(LynReqCtx *rc, uint32_t what, const LynVal *a, LynBuf *out, char *why, size_t cap) {
     if (what >= 10 && what < 20) return ask_db(rc && rc->app ? rc->app->db : NULL, what, a, out, why, cap);
+    if (what >= 110 && what < 120) return lyn_serve_upload(rc, what, a, out, why, cap);
     switch (what) {
         case 20: Page_title(text(a, 0)); break;
         case 21: Page_status((int)number(a, 0)); break;

@@ -123,8 +123,20 @@ pub fn Page.redirect(to: str) needs { Page } { let _ = Page.ask(22, one(to)) }
 pub fn Page.not_found() needs { Page } { let _ = Page.ask(23, "") }
 
 /// ---- what the visitor asked for ----
-pub service Request { fn ask(what: u32, args: str) -> str }
-pub layer Request.Live: Request needs { Host } { fn ask(what: u32, args: str) -> str { told(what, args) } }
+pub service Request {
+    fn ask(what: u32, args: str) -> str
+    fn bytes(what: u32, args: str) -> Vec<u8>
+}
+pub layer Request.Live: Request needs { Host } {
+    fn ask(what: u32, args: str) -> str { told(what, args) }
+    fn bytes(what: u32, args: str) -> Vec<u8> {
+        let r = Host.ask(what, std.bytes.of_str("[$args]"))
+        let b: Vec<u8> = Vec.filled(r % 9223372036854775808, 0)
+        if b.len() > 0 { Host.answer(mut b) }
+        if r >= 9223372036854775808 { stop("", std.text.from_utf8(b) ?? "") }
+        b
+    }
+}
 priv fn text_of(json: str) -> str { let s: str = Wire.from_wire(std.json.Cursor.new(std.bytes.of_str(json))) catch { _ => "" }; s }
 /// A part of the address: `id` of ui/pages/tickets/[id].lynb
 pub fn Request.param(name: str) -> str needs { Request } { text_of(Request.ask(30, one(name))) }
@@ -138,6 +150,39 @@ pub fn Request.ip() -> str needs { Request } { text_of(Request.ask(35, "")) }
 /// until the request is answered
 pub fn Request.set<T: Wire>(name: str, v: T) needs { Request } { let _ = Request.ask(36, "${one(name)},${json(v)}") }
 pub fn Request.get<T: Wire>(name: str) -> Option<T> needs { Request } { let v: Option<T> = Wire.from_wire(std.json.Cursor.new(std.bytes.of_str(Request.ask(37, one(name))))) catch { _ => .None }; v }
+
+/// ---- a file that a visitor sends ----
+/// `file: Upload` in a function with @route("POST", ..) is the file in the form's field `file`; `photos: Vec<Upload>` are all of
+/// them. It is there until the form has its answer: `store` keeps it. `kind` is what its bytes are, such as image/png
+pub struct Upload { name: str, kind: str, size: u64, priv at: u64 }
+impl Wire for Upload {
+    fn to_wire(x: Upload, mut out: str) { out.push("{\"name\":"); x.name.to_wire(mut out); out.push(",\"kind\":"); x.kind.to_wire(mut out); out.push(",\"size\":${x.size},\"at\":${x.at}}") }
+    fn from_wire(c: std.json.Cursor) -> Upload fails { Unfit } { Upload { name: field(c, "name")?, kind: field(c, "kind")?, size: field(c, "size")?, at: field(c, "at")? } }
+}
+/// Refuses a file that is empty, larger than so many bytes, or of another kind than these: `["image/*", "application/pdf"]`.
+/// An SVG can run scripts, so "image/*" doesn't let it in; "image/svg+xml" does
+pub fn Upload.check(f: Upload, most: u64, kinds: Vec<str>) fails { Refused } {
+    if f.size == 0 { fail Refused { text: "The file is empty" } }
+    if f.size > most { fail Refused { text: "The file is larger than ${size_text(most)}" } }
+    for k in kinds {
+        if k == f.kind || k == "*/*" { return }
+        if k.ends_with("/*") && f.kind != "image/svg+xml" && f.kind.starts_with(k[..(k.len() - 1)]) { return }
+    }
+    fail Refused { text: "This kind of file isn't taken (${f.kind})" }
+}
+priv fn size_text(n: u64) -> str {
+    for u in [(1000000000u64, "GB"), (1000000u64, "MB"), (1000u64, "KB")] { if n >= u.0 { let t = n * 10 / u.0; return if t % 10 == 0 { "${t / 10} ${u.1}" } else { "${t / 10}.${t % 10} ${u.1}" } } }
+    "$n bytes"
+}
+/// Keeps the file in a folder of storage/, under a name of Lyn's own with the ending that fits its kind, and gives the path
+pub fn Upload.store(f: Upload, folder: str) -> str needs { Request } { Request.ask(111, "${f.at},${one(folder)}") }
+/// Keeps it at a path of your own. Don't make the path of `f.name`: the visitor has chosen that
+pub fn Upload.store_as(f: Upload, path: str) needs { Request } { let _ = Request.ask(112, "${f.at},${one(path)}") }
+/// The ending under which `store` keeps it: "png", and "bin" when a server could run it or a browser open it as a page
+pub fn Upload.ending(f: Upload) -> str needs { Request } { Request.ask(113, "${f.at}") }
+pub fn Upload.bytes(f: Upload) -> Vec<u8> needs { Request } { Request.bytes(110, "${f.at}") }
+/// What it says, when it is a text
+pub fn Upload.text(f: Upload) -> Option<str> needs { Request } { let s: Option<str> = try { .Some(std.text.from_utf8(Upload.bytes(f))?) } catch { _ => .None }; s }
 
 /// ---- middleware: a function that runs around pages, endpoints and functions ----
 /// What is further in: other middleware, then the page or the function. One that doesn't go on has refused

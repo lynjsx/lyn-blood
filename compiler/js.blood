@@ -103,6 +103,7 @@ pub fn Cx.js(mut cx: Cx, pr: Project, i: u64) -> str fails { Wrong } {
             let name = p.src[n.s..n.e].clone()
             let a = cx.js(pr, n.a)?
             if of == "Event" { return "$a.$name" }
+            if of == "lyn.Upload" && name == "kind" { return "$a.type" }
             if of.starts_with("(") { return "$a[$name]" }
             if t == "" { fail wrong_at(n, "Lyn can't tell the type of ${n_text(p.src[n.at..n.end].clone())}. Write the type at the let or parameter it comes from") }
             if t == "f64" { "$$b.f($a.$name)" } else { "$a.$name" }
@@ -318,6 +319,7 @@ fn Cx.call(mut cx: Cx, pr: Project, i: u64, n: Node) -> str fails { Wrong } {
     if cx.asked(pr, n) is .Some(d) {
         let name = cx.source(pr, f.a)
         if !cx.handler { fail wrong_at(n, "$name.run(...) asks the server: that is for a handler, onClick={() => $name.run(...)}") }
+        if pr.decls[d].takes_files() { return "(await $$b.run($$s,${quoted(name)},async(tell)=>${cx.ask(pr, n, d)?}))" }
         let q = cx.ask(pr, n, d)?
         return "(await $$b.run($$s,${quoted(name)},async()=>$q))"
     }
@@ -471,6 +473,10 @@ fn Cx.ask(mut cx: Cx, pr: Project, n: Node, d: u64) -> str fails { Wrong } {
         } else { let v = cx.js(pr, p.kids[n.list + j])?; l.push(if f.params[j].ty == "f64" { "$$b.n($v)" } else { v }) }
     }
     for q in n.n..f.params.len() { if f.params[q].first == 0 && !is_option(f.params[q].ty) && q >= l.len() { fail wrong_at(n, "${f.name} needs a value for ${f.params[q].name}") } }
+    if f.takes_files() {
+        if cx.asked(pr, n) is .None { fail wrong_at(n, "${f.name} takes a file, which goes to the server as a form: let sent = call(${f.name}) at the top of the component, and here sent.run(...)") }
+        return cx.form(n, f, l)?
+    }
     cx.called.push(d)
     cx.server = true
     if shown {
@@ -481,6 +487,28 @@ fn Cx.ask(mut cx: Cx, pr: Project, n: Node, d: u64) -> str fails { Wrong } {
     }
     cx.awaits = true
     "(await __lyn.callServer(${quoted(f.full)},[${std.text.join(l, ",")}]))"
+}
+
+/// A function that takes files is asked at its address: what stands in the address goes there, the rest into the form
+fn Cx.form(mut cx: Cx, n: Node, f: Decl, l: Vec<str>) -> str fails { Wrong } {
+    let m = f.mark("route") ?? 0
+    let args = f.marks[m].args
+    let at: str = if args.len() > 1 { args[1][1..(args[1].len() - 1)].clone() } else { "" }
+    let url: str = ""
+    let fields: Vec<str> = []
+    let parts: Vec<str> = []
+    for s in at.split("/") { if s != "" { parts.push(s.clone()) } }
+    for j in 0..l.len() {
+        let q = f.params[j]
+        let ty: str = if is_option(q.ty) { elem_of(q.ty) } else { q.ty.clone() }
+        if !takes_file(q.ty) && !is_plain(ty) { fail wrong_at(n, "Next to a file go numbers, texts and bool: ${q.name} is a ${q.ty}") }
+        let there = false
+        for k in 0..parts.len() { if has(["{${q.name}}", "[${q.name}]", ":${q.name}"], parts[k]) { there = true; parts[k] = "\u{1}${l[j]}" } }
+        if !there { fields.push("[${quoted(q.name)},${if ty == "f64" { "$$b.num(${l[j]})" } else { l[j].clone() }}]") }
+    }
+    for p in parts { url.push(if p.starts_with("\u{1}") { "+\"/\"+encodeURIComponent(${p[1..]})" } else { "+${quoted("/$p")}" }) }
+    cx.awaits = true
+    "$$b.send(${quoted(f.verb())},${if url == "" { "\"/\"" } else { url[1..].clone() }},[${std.text.join(fields, ",")}],tell)"
 }
 
 fn Cx.closure(mut cx: Cx, pr: Project, n: Node) -> str fails { Wrong } {

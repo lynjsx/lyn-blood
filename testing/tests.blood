@@ -27,7 +27,22 @@ pub layer Db.Memory: Db needs { Lite } {
     fn halt(at: str, why: str) { let _ = tried(98, one("$at: $why")); assert at == "" }
 }
 pub layer Page.Test: Page needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
-pub layer Request.Test: Request needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
+pub layer Request.Test: Request needs { Lite } {
+    fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) }
+    fn bytes(what: u32, args: str) -> Vec<u8> {
+        let b: Vec<u8> = Vec.filled(Lite.ask(what, std.bytes.of_str("[$args]")) % 9223372036854775808, 0)
+        if b.len() > 0 { Lite.answer(mut b) }
+        b
+    }
+}
+/// A file as a visitor sends it, for a function that takes one: `lyn.a_file("tea.png", bytes)`
+pub fn a_file(name: str, bytes: [u8]) -> Upload needs { Lite } {
+    let _ = Lite.ask(118, std.bytes.of_str(name))
+    let b: Vec<u8> = Vec.filled(Lite.ask(119, bytes), 0)
+    Lite.answer(mut b)
+    let f: Upload = Wire.from_wire(std.json.Cursor.new(b)) catch { _ => { assert name == ""; Upload { name: "", kind: "", size: 0, at: 0 } } }
+    f
+}
 pub layer Response.Test: Response needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
 pub layer Auth.Test: Auth needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
 pub layer Session.Test: Session needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }

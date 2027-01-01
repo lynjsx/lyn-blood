@@ -332,7 +332,7 @@ fn Parser.type_(mut p: Parser, file: u64, ns: str, at: u64) -> Decl fails { Wron
 // ---------------- types ----------------
 
 /// The names of Lyn that stand bare in a .lynb file
-pub const OURS: [str; 18] = ["Node", "Next", "Response", "Db", "DbError", "Ran", "Refused", "Page", "Request", "Auth", "Session", "Cache", "Mail", "Storage", "Queue", "Live", "Log", "Env"]
+pub const OURS: [str; 19] = ["Node", "Upload", "Next", "Response", "Db", "DbError", "Ran", "Refused", "Page", "Request", "Auth", "Session", "Cache", "Mail", "Storage", "Queue", "Live", "Log", "Env"]
 priv const BUILT_IN: [str; 24] = ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "bool", "str", "Vec", "Option", "Map", "Set", "Result", "Box", "view", "fn", "mut", "move", "NotFound", "Ordering"]
 
 pub fn has(l: [str], s: str) -> bool { for x in l { if x == s { return true } }; false }

@@ -6,8 +6,9 @@ The tests run on macOS with Apple silicon and on Ubuntu 24.04 (x86-64 and arm64)
 
 ## Not there
 
-- `call` with an address of another server, and with the progress of an upload; gates ("their own orders"), migrations written in Blood
-- signing in with others, second factors, uploads of files
+- `call` with an address of another server; gates ("their own orders"), migrations written in Blood
+- signing in with others, second factors
+- files that are read piece by piece: one that a visitor sends is in memory while its function runs
 - a query builder and models: the database speaks SQL here
 - PostgreSQL and MySQL: the server knows them, but nobody has tried them from Blood
 - a kit of components, a graph in Studio, tests that open a page
@@ -38,7 +39,7 @@ These run on the server only, and the compiler says so where you use them in a h
 | --- | --- |
 | Requests | an app runs one at a time in each process, so a slow query makes the others wait |
 | Connections at the same time | 256 |
-| A request | 1 MB |
+| A request | 1 MB, a form with files 50 MB |
 | Time for one request | 30 seconds (`LYN_TIMEOUT`) |
 | Sessions | 12 hours without a visit, 7 days at most |
 
