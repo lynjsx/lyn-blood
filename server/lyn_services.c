@@ -6,6 +6,7 @@
 #include "lyn_core.h"
 #include "lyn_db.h"
 #include "lyn_http.h"
+#include "lyn_middleware.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,6 +97,8 @@ LynServed lyn_serve_app(LynReqCtx *rc, uint32_t what, const LynVal *a, LynBuf *o
         case 33: put_text(out, req_method()); break;
         case 34: put_text(out, req_path()); break;
         case 35: put_text(out, rc ? lyn_obj_get_str(rc->req, "ip", "") : ""); break;
+        case 36: req_set(text(a, 0), lyn_arr_get(a, 1)); break;
+        case 37: put(out, req_get(text(a, 0))); break; /* (the request lets it go) */
         case 40: put(out, auth_user()); break;
         case 41: { LynVal *u = lyn_obj(); lyn_obj_set_int(u, "id", number(a, 0)); put_bool(out, auth_login(u)); lyn_free(u); break; }
         case 42: auth_logout(); break;
@@ -152,6 +155,17 @@ LynServed lyn_serve_app(LynReqCtx *rc, uint32_t what, const LynVal *a, LynBuf *o
         case 97: { LynVal *none = lyn_null(); live_emit(text(a, 0), none); lyn_free(none); break; }
         case 98: fprintf(stderr, "%s\n", text(a, 0)); break;
         case 99: put_text(out, env_get(text(a, 0))); break;
+        case 101: lynbuf_appendf(out, "%d", res_status()); break;
+        case 102: put_text(out, res_header(text(a, 0))); break;
+        case 103: res_set_header(text(a, 0), text(a, 1)); break;
+        case 104: { size_t n = 0; const char *s = res_body(&n); LynVal *v = lyn_strn(s, n); put(out, v); lyn_free(v); break; }
+        case 105: {
+            const LynVal *v = lyn_arr_get(a, 0);
+            const int64_t status = number(a, 2);
+            if (status < 200 || status > 599) { snprintf(why, cap, "Response.send needs a status from 200 to 599, here is %lld", (long long)status); return LYN_DENIED; }
+            Page_raw((int)status, text(a, 1), v && v->type == LYN_STR ? v->u.s.ptr : "", v && v->type == LYN_STR ? v->u.s.len : 0);
+            return LYN_LEFT;
+        }
         default: snprintf(why, cap, "The server doesn't know this (%u)", (unsigned)what); return LYN_DENIED;
     }
     return LYN_GIVEN;

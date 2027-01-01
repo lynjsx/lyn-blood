@@ -88,4 +88,4 @@ The first page comes whole from the server and can be read without JavaScript. A
 fn Office() -> Node { <main><h1>Office</h1></main> }
 ```
 
-`@auth` lets in who is signed in, `@auth("staff")` who has that role, `@permission("teas.edit")` who has that permission. Guests are sent to `/login` when there is such a page.
+`@auth` lets in who is signed in, `@auth("staff")` who has that role, `@permission("teas.edit")` who has that permission. Guests are sent to `/login` when there is such a page. Above a layout they hold for every page in it. For anything else there is [middleware](middleware.md).

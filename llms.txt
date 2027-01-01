@@ -68,6 +68,7 @@ fn Teas(search: str = "") -> Node {
 - `Db.all(sql, args)`, `Db.first`, `Db.value<T>`, `Db.run` (gives `changes`, `id`), `Db.begin/commit/rollback`. Args: `()`, one value, or `(a, b)`. Rows become structs by column names; NULL needs `Option`.
 - `Page.title/description/stylesheet/status/not_found/redirect`; `Page.go(to)` in handlers. `Request.query/param/header/path/method/ip`.
 - `Auth.user<T>()`, `Auth.login(id)`, `Auth.logout()`, `Auth.hash`, `Auth.verify`, `Auth.can`, `Auth.signed_in`; `Session.get<T>/set/remove`; `Cache.get<T>/set/remove/increment`; `Mail.send(to, subject, text)`; `Storage.put/get/remove/url`; `Queue.add(job, value)` with `@job("name")`; `@schedule("0 7 * * *")`; `Live.allow` in `@boot`, `Live.send`, and `live(channel, f(x))` in a component; `let find = call(find_teas)` in a component, `find.run(word)` in a handler, `find.data/loading/error/status/code` in the markup; `Log.write`; `Env.get`.
+- Middleware: a function with the only parameter `next: Next` that calls `next.run()`; `@middleware` above it: around every request, `@middleware("/staff")`: below an address; `@middleware("its_name")` above a page, endpoint or server function names it. `Request.set(name, v)`/`Request.get<T>(name)`, `Response.status/header/set_header/body/send`.
 - `fails { Refused }` with `fail Refused { text: "..", status: 409 }` tells the visitor what is wrong.
 - `@route("GET", "/api/teas/{id}")` makes an endpoint, JSON in and out. Without a guard it is open to everybody.
 

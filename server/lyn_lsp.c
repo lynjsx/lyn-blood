@@ -460,6 +460,7 @@ static const char *const LYN_NAMES[][2] = {
 static const char *const ATTRIBUTES[][2] = {
     {"auth", "@auth, @auth(\"admin\"): only who is signed in, or has the role"},
     {"permission", "@permission(\"orders.refund\"): only who has the permission"},
+    {"middleware", "@middleware(\"staff_hours\"): a function of the app that gets next: Next runs around this one. Above such a function: @middleware, around every request, or @middleware(\"/staff\")"},
     {"rate_limit", "@rate_limit(\"10/60s\"): ten calls in a minute for each address"},
     {"route", "@route(\"GET\", \"/api/tickets/[id]\"): an address of its own, answered with JSON"},
     {"service", "@service(\"billing\"): runs in a process of its own with lynb serve --split"},

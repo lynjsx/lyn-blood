@@ -17,7 +17,7 @@ for (const [m, want] of [
   ['@route("/x", "GET")', /a method and an address/], ['@route("get", "/x")', /a method and an address/], ['@route', /a method and an address/],
   ['@schedule("nonsense")', /minute, hour/], ['@schedule("61 * * * *")', /minute, hour/], ['@schedule("* * * *")', /minute, hour/], ['@schedule("* * 0 * *")', /minute, hour/],
   ['@job(5)', /name of the job/], ['@service', /name of the service/], ['@boot', /gets nothing/], ['@admin(titel: "x")', /doesn't know titel/], ['@admin("x")', /by name/], ['@admin(type: table)', /in quotes/],
-  ['@gate("a")', /isn't there yet/], ['@middleware', /isn't there yet/],
+  ['@gate("a")', /isn't there yet/], ['@middleware', /takes the names of functions/],
 ]) { const r = await run(['check', page(m)]); check(r.code !== 0 && want.test(r.out) && /Index\.lynb:2/.test(r.out), `${m} is refused`, r.out); }
 let r = await run(['check', page('', undefined, 'marks', '@route("GET", "/x")')]);
 check(r.code !== 0 && /Index is a component/.test(r.out), 'a component is no endpoint', r.out);

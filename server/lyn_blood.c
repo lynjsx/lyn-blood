@@ -7,6 +7,7 @@
 #include "lyn_core.h"
 #include "lyn_gate.h"
 #include "lyn_http.h"
+#include "lyn_middleware.h"
 #include "lyn_ops.h"
 #include "lyn_project.h"
 
@@ -60,9 +61,11 @@ typedef struct Call {
     bool         failed;              /* the function ended with a failure: `said` has its text */
     int          status;              /* what the visitor gets for it; 0: 500 */
     bool         left;                /* the answer is there already: a redirect, or "not found" */
+    LynNext     *next;                /* for a middleware: what is further in */
     char         at[600];             /* where the app asked for what can't be done: "ui/pages/Index.lynb:12" */
 } Call;
 static _Thread_local Call *g_call;
+static _Thread_local LynNext *g_next;  /* for the call that begins */
 static _Thread_local char *g_spare;   /* a small stack to stop on, when the thread's own is full */
 static _Thread_local const char *volatile g_why;
 static pthread_key_t g_spare_key;
@@ -243,6 +246,12 @@ static uint64_t host_ask(uint32_t what, const uint8_t *p, size_t n) {
             char why[700] = "";
             LynVal *a = lyn_json_parse(text, NULL, 0);
             free(text);
+            if (what == 100) { /* next.run(): the app is called again inside of this call */
+                lyn_free(a);
+                if (!c->next) leave(c, "next.run() belongs into a middleware, while it runs");
+                lyn_next(c->next);
+                return 0;
+            }
             if (what == 9) {
                 snprintf(c->at, sizeof(c->at), "%s", lyn_as_str(lyn_arr_get(a, 0), ""));
                 snprintf(why, sizeof(why), "%s", lyn_as_str(lyn_arr_get(a, 1), ""));
@@ -314,11 +323,14 @@ static void tell(Call *c, int kind, int r) {
 /* The app's function `at` with the JSON `in`. NULL: it ended otherwise, and the request knows why */
 static char *call(LynReqCtx *rc, const LynApp *app, bool job, uint64_t kind, void *fn, const char *in) {
     Call *c = calloc(1, sizeof(Call));
+    LynNext *next = g_next;
     char *out = NULL;
+    g_next = NULL;
     if (!c || !g_lib.enter || !spare()) { free(c); lyn_throw_at(500, "The app can't be called", NULL, 0); return NULL; }
     lynbuf_init(&c->out); lynbuf_init(&c->said); lynbuf_init(&c->asked);
     c->outer = g_call;
     c->rc = rc;
+    c->next = next;
     g_call = c;
     g_why = NULL;
     if (!c->outer) watch_on(app, job);
@@ -369,6 +381,14 @@ LynVal *lyn_app_run_job(LynReqCtx *rc, LynJobFn fn, const LynVal *payload, int64
 void lyn_app_run_init(LynApp *app, LynInitFn fn) { free(call(lyn_cur_rc(), app, true, FUNC, (void *)fn, "[]")); }
 void lyn_app_run_back(void (*fn)(void *), void *arg, const void *code) { (void)code; fn(arg); }
 
+/* The server runs it around something, and it runs what is further in: two calls or more on one stack. What goes wrong in the
+ * inner one ends there (its export returns 0), and this one goes on behind its next.run() */
+static void run_middleware(LynNext *next, void *fn) {
+    LynReqCtx *rc = lyn_cur_rc();
+    g_next = next;
+    free(call(rc, rc->app, false, FUNC, fn, "[]"));
+}
+
 /* ================= A library that was just loaded ================= */
 
 #if !defined(__APPLE__)
@@ -385,6 +405,38 @@ static int find_code(struct dl_phdr_info *i, size_t n, void *arg) {
 #endif
 
 static void *index_of(const LynVal *x) { return (void *)(uintptr_t)(strtoull(lyn_obj_get_str(x, "sym", "0"), NULL, 10) + 1); }
+
+typedef struct { const char *name, *path; void *fn; size_t at; } Around;
+static size_t deep(const char *path) { size_t n = 0; for (; *path; path++) if (*path == '/' && path[1] && path[1] != '*') n++; return n; }
+static int outer_first(const void *a, const void *b) {
+    const Around *x = a, *y = b;
+    if (deep(x->path) != deep(y->path)) return deep(x->path) < deep(y->path) ? -1 : 1;
+    return x->at < y->at ? -1 : 1;
+}
+/* Every middleware has its name; one with @middleware runs around its address, too: what is for more addresses is further out */
+static void add_middleware(LynApp *app) {
+    const size_t n = app->functions->u.o.len;
+    Around *l = calloc(n + 1, sizeof(Around));
+    size_t k = 0;
+    LynReqCtx rc, *prev = lyn_cur_rc();
+    LynVal *none = lyn_obj();
+    lyn_req_init(&rc, app, none);
+    lyn_set_cur_rc(&rc);
+    for (size_t i = 0; i < n; i++) {
+        const char *name = app->functions->u.o.entries[i].key;
+        const LynVal *f = app->functions->u.o.entries[i].val, *on = lyn_obj_get(lyn_obj_get(f, "annotations"), "Around");
+        if (!on) continue;
+        lyn_mw_add(name, NULL, name, run_middleware, index_of(f), NULL);
+        const LynVal *path = lyn_arr_get(lyn_obj_get(on, "_args"), 0);
+        if (path) l[k++] = (Around){name, lyn_as_str(path, "/"), index_of(f), i};
+    }
+    qsort(l, k, sizeof(Around), outer_first);
+    for (size_t i = 0; i < k; i++) lyn_mw_add(NULL, deep(l[i].path) ? l[i].path : NULL, l[i].name, run_middleware, l[i].fn, NULL);
+    lyn_set_cur_rc(prev);
+    lyn_req_free(&rc);
+    lyn_free(none);
+    free(l);
+}
 
 bool lyn_blood_register(LynApp *app, char *why, size_t cap) {
     memset(&g_lib, 0, sizeof(g_lib));
@@ -413,6 +465,7 @@ bool lyn_blood_register(LynApp *app, char *why, size_t cap) {
         lyn_app_register_job(app, name, (LynJobFn)index_of(f));
         if (lyn_obj_has(a, "Init")) lyn_app_register_init(app, name, (LynInitFn)index_of(f));
     }
+    add_middleware(app);
     return true;
 }
 

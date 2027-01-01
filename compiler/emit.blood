@@ -4,11 +4,11 @@ namespace lynbc
 /// A file that is written into the cache; src: which source it is made of (files.len(): none)
 pub struct Made { test_: bool, name: str, text: str, src: u64, segs: Vec<(u64, u64, u64)> }
 
-const LYN_MARKS: [str; 10] = ["auth", "permission", "rate_limit", "route", "service", "admin", "job", "schedule", "boot", "public"]
+const LYN_MARKS: [str; 11] = ["middleware", "auth", "permission", "rate_limit", "route", "service", "admin", "job", "schedule", "boot", "public"]
 /// Blood's own, for a function of a .lynb file
 const BLOOD_MARKS: [str; 3] = ["inline", "noinline", "cold"]
 /// Names of Lyn that are services: a function that uses one needs it
-const SERVICES: [(str, str); 12] = [("Db", "lyn.Db"), ("Page", "lyn.Page"), ("Request", "lyn.Request"), ("Auth", "lyn.Auth"), ("Session", "lyn.Session"), ("Cache", "lyn.Cache"), ("Mail", "lyn.Mail"), ("Storage", "lyn.Storage"), ("Queue", "lyn.Queue"), ("Live", "lyn.Live"), ("Log", "lyn.Log"), ("Env", "lyn.Env")]
+const SERVICES: [(str, str); 14] = [("std.sys.Clock", "std.sys.Clock"), ("Response", "lyn.Response"), ("Db", "lyn.Db"), ("Page", "lyn.Page"), ("Request", "lyn.Request"), ("Auth", "lyn.Auth"), ("Session", "lyn.Session"), ("Cache", "lyn.Cache"), ("Mail", "lyn.Mail"), ("Storage", "lyn.Storage"), ("Queue", "lyn.Queue"), ("Live", "lyn.Live"), ("Log", "lyn.Log"), ("Env", "lyn.Env")]
 
 pub struct Built { made: Vec<Made>, shapes: Map<u64, Shape>, wired: Vec<str> }
 
@@ -64,7 +64,9 @@ pub fn Project.infer(mut pr: Project) {
         }
         let r = pr.reads(i)
         for x in pr.decls[i].needs { let s = service_of(x); if !has(r.1, s) { r.1.push(s) } }
-        if pr.decls[i].comp && !has(r.1, "lyn.Web") { r.1.push("lyn.Web") }
+        let web = pr.decls[i].comp
+        for q in pr.decls[i].params { if q.ty == "lyn.Next" { web = true } }
+        if web && !has(r.1, "lyn.Web") { r.1.push("lyn.Web") }
         pr.decls[i].wants = r.1
         calls.push(r.0)
     }
@@ -111,6 +113,7 @@ fn Project.test_code(pr: Project, d: u64, mut o: Out) {
     let layers: Vec<str> = []
     for w in q.wants {
         if w == "lyn.Web" { layers.push("lyn.Web.Test"); continue }
+        if w == "std.sys.Clock" { layers.push("std.sys.Clock.Live"); continue }
         if !w.starts_with("lyn.") || w == "lyn.Lite" { continue }
         let short = w[4..].clone()
         if body.contains("$short.Memory") || body.contains("$short.Test") { continue } // the test says it itself
@@ -153,10 +156,20 @@ fn Project.mark_right(pr: Project, q: Decl, m: Mark) fails { Wrong } {
             for k in m.keys { if !has(["title", "label", "type", "renderer", "kind", "group", "groupOrder", "description", "icon", "order", "danger", "confirm", "submitLabel"], k.0) { how = "@admin doesn't know ${k.0}. It takes title, type, group, groupOrder, description, icon, order, danger, confirm and submitLabel" } }
         }
         "role" => { how = "There is no @role: write @auth(\"admin\")" }
-        "middleware" | "gate" | "migration" | "page" => { how = "@${m.name} isn't there yet in Lyn Blood" }
-        x => { if !has(BLOOD_MARKS, x) { how = "Lyn doesn't know @$x. There are auth, permission, rate_limit, route, service, admin, job, schedule, boot and public" } }
+        "middleware" => {
+            let ns = pr.files[q.file].ns
+            if q.around() {
+                let path: str = if m.args.len() == 1 { m.args[0].clone() } else { "\"/\"" }
+                if m.args.len() > 1 || !path.starts_with("\"/") || path.contains("?") || path.contains("#") || path.contains("{") || path[1..].contains("*") && !path.ends_with("/*\"") {
+                    how = "${q.name} is a middleware. Write @middleware to have it around every request, or @middleware(\"/staff\") for an address and what is below it. A page or a function names it itself: @middleware(\"${q.name}\")"
+                } else if q.ret != "()" { how = "${q.name} is a middleware: it gives nothing back. It goes on with next.run(), or doesn't" }
+            } else if m.args.len() == 0 || !texts { how = "@middleware takes the names of functions that get next: Next: @middleware(\"staff_hours\")" }
+            else { for a in m.args { if pr.middleware(ns, a[1..(a.len() - 1)]) is .Some(k) { if pr.decls[k].ret != "()" { how = "${pr.decls[k].name} is a middleware: it gives nothing back. It goes on with next.run(), or doesn't" } }; if how == "" && pr.middleware(ns, a[1..(a.len() - 1)]) is .None { how = "There is no middleware $a. It is a function of the app that gets next: Next and goes on with next.run(); one of another folder that has the name twice is written with its namespace" } } }
+        }
+        "gate" | "migration" | "page" => { how = "@${m.name} isn't there yet in Lyn Blood" }
+        x => { if !has(BLOOD_MARKS, x) { how = "Lyn doesn't know @$x. There are auth, permission, rate_limit, middleware, route, service, admin, job, schedule, boot and public" } }
     }
-    if how == "" && count > 1 { how = "@${m.name} stands here twice" }
+    if how == "" && count > 1 { how = "@${m.name} stands here twice${if m.name == "middleware" { ". Write the names into one, the outermost first" } else { "" }}" }
     if how == "" && q.comp && has(["route", "service", "admin", "job", "schedule", "boot"], m.name) { how = "@${m.name} belongs to a function of the server, and ${q.name} is a component" }
     if how != "" { fail Wrong { at: m.at, end: m.end, text: how } }
 }
@@ -439,7 +452,7 @@ fn Project.travels(pr: Project, ty: str, depth: u64) -> bool {
     false
 }
 
-pub fn Decl.reachable(d: Decl) -> bool { d.used || d.mark("route") is .Some(_) || d.mark("service") is .Some(_) || d.mark("admin") is .Some(_) || d.mark("job") is .Some(_) || d.mark("schedule") is .Some(_) || d.mark("boot") is .Some(_) }
+pub fn Decl.reachable(d: Decl) -> bool { d.used || d.around() || d.mark("route") is .Some(_) || d.mark("service") is .Some(_) || d.mark("admin") is .Some(_) || d.mark("job") is .Some(_) || d.mark("schedule") is .Some(_) || d.mark("boot") is .Some(_) }
 
 /// The two functions that the server calls. Everything goes through them: a number says what is meant
 fn Project.main_file(mut pr: Project, mut w: Wires) -> str {
@@ -464,6 +477,7 @@ fn Project.main_file(mut pr: Project, mut w: Wires) -> str {
         let before: str = ""
         for j in 0..d.params.len() {
             let q = d.params[j]
+            if d.around() { args.push("lyn.Next.here()"); continue }
             w.want(pr, q.ty, d.file, q.at)
             args.push("a$j")
             if j + 1 < d.params.len() { args.push(", ") }
@@ -484,11 +498,13 @@ fn Project.main_file(mut pr: Project, mut w: Wires) -> str {
     }
     let s: str = "/// Made by Lyn: the way in from the server\nnamespace lyn_main\n\n"
     let all: Vec<str> = ["lyn.Web"]
-    for i in 0..pr.decls.len() { if pr.decls[i].k is .Fn && pr.files[pr.decls[i].file].lyn && (pr.decls[i].comp || pr.decls[i].reachable()) { for x in pr.decls[i].wants { if x.starts_with("lyn.") && !has(all, x) { all.push(x.clone()) } } } }
+    for i in 0..pr.decls.len() { if pr.decls[i].k is .Fn && pr.files[pr.decls[i].file].lyn && (pr.decls[i].comp || pr.decls[i].reachable()) { for x in pr.decls[i].wants { if (x.starts_with("lyn.") || x == "std.sys.Clock") && !has(all, x) { all.push(x.clone()) } } } }
+    let given: Vec<str> = []
+    for x in all { given.push(if x == "std.sys.Clock" { "lyn.HostClock" } else { "$x.Live" }) }
     let needs = "lyn.Host, ${std.text.join(all, ", ")}"
     s.push("fn comp(at: u64, c: std.json.Cursor) -> i32 needs { $needs } fails { lyn.Unfit } {\n    match at {\n$comps        _ => 0\n    }\n}\n")
     s.push("fn func(at: u64, c: std.json.Cursor) -> i32 needs { $needs } fails { lyn.Unfit } {\n    match at {\n$fns        _ => 0\n    }\n}\n")
-    s.push("@export(\"lyn_enter\") pub fn lyn_enter(kind: u64, at: u64, input: [u8]) -> i32 needs { lyn.Host } {\n    provide { ${std.text.join(all, ".Live, ")}.Live } {\n        let c = std.json.Cursor.new(input)\n        let r: Result<i32, lyn.Unfit> = if kind == 1 { try comp(at, c) } else { try func(at, c) }\n        match r { .Ok(n) => n, .Err(e) => { lyn.Host.out(4, std.bytes.of_str(e.at)); 3 } }\n    }\n}\n")
+    s.push("@export(\"lyn_enter\") pub fn lyn_enter(kind: u64, at: u64, input: [u8]) -> i32 needs { lyn.Host, lyn.Watch } {\n    provide { ${std.text.join(given, ", ")} } {\n        let c = std.json.Cursor.new(input)\n        let r: Result<i32, lyn.Unfit> = if kind == 1 { try comp(at, c) } else { try func(at, c) }\n        match r { .Ok(n) => n, .Err(e) => { lyn.Host.out(4, std.bytes.of_str(e.at)); 3 } }\n    }\n}\n")
     s.push("@export(\"lyn_bridge\") pub fn lyn_bridge(table: u64) -> i32 needs { lyn.Host } { lyn.Host.set(table); 1 }\n")
     s
 }

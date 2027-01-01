@@ -6,7 +6,7 @@ The tests run on macOS with Apple silicon and on Ubuntu 24.04 (x86-64 and arm64)
 
 ## Not there
 
-- `call` with an address of another server, and with the progress of an upload; middleware, gates ("their own orders"), migrations written in Blood
+- `call` with an address of another server, and with the progress of an upload; gates ("their own orders"), migrations written in Blood
 - signing in with others, second factors, uploads of files
 - a query builder and models: the database speaks SQL here
 - PostgreSQL and MySQL: the server knows them, but nobody has tried them from Blood

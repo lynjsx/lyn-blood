@@ -134,6 +134,29 @@ pub fn Request.method() -> str needs { Request } { text_of(Request.ask(33, "")) 
 pub fn Request.path() -> str needs { Request } { text_of(Request.ask(34, "")) }
 pub fn Request.ip() -> str needs { Request } { text_of(Request.ask(35, "")) }
 
+/// A value for what is further in, when a middleware says it, and for what is further out afterwards. It stays on the server,
+/// until the request is answered
+pub fn Request.set<T: Wire>(name: str, v: T) needs { Request } { let _ = Request.ask(36, "${one(name)},${json(v)}") }
+pub fn Request.get<T: Wire>(name: str) -> Option<T> needs { Request } { let v: Option<T> = Wire.from_wire(std.json.Cursor.new(std.bytes.of_str(Request.ask(37, one(name))))) catch { _ => .None }; v }
+
+/// ---- middleware: a function that runs around pages, endpoints and functions ----
+/// What is further in: other middleware, then the page or the function. One that doesn't go on has refused
+pub struct Next { priv there: bool }
+/// (for the file that Lyn makes)
+pub fn Next.here() -> Next { Next { there: true } }
+pub fn Next.run(n: Next) needs { Web } { if n.there { let _ = Web.page(100, "[]") } }
+
+/// ---- the answer: what a middleware sees of it behind next.run(), and what it adds ----
+pub service Response { fn ask(what: u32, args: str) -> str }
+pub layer Response.Live: Response needs { Host } { fn ask(what: u32, args: str) -> str { told(what, args) } }
+pub fn Response.status() -> u32 needs { Response } { let n = std.num.parse_i64(Response.ask(101, "")) catch { _ => 0 }; n.to_u32() }
+pub fn Response.header(name: str) -> str needs { Response } { text_of(Response.ask(102, one(name))) }
+pub fn Response.set_header(name: str, value: str) needs { Response } { let _ = Response.ask(103, two(name, value)) }
+/// What is sent, as text
+pub fn Response.body() -> str needs { Response } { text_of(Response.ask(104, "")) }
+/// This text instead of a page or the function's answer, with its status: `Response.send("closed", "text/plain", 503)`
+pub fn Response.send(text: str, kind: str, status: u32) needs { Response } { let _ = Response.ask(105, "${two(text, kind)},$status") }
+
 /// ---- accounts ----
 pub service Auth { fn ask(what: u32, args: str) -> str }
 pub layer Auth.Live: Auth needs { Host } { fn ask(what: u32, args: str) -> str { told(what, args) } }

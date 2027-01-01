@@ -37,6 +37,13 @@ test "sessions, accounts and mail" {
     assert letter("b@example.com")
     assert lyn.letters()[0] == "b@example.com: Hello: A letter"
 }
+fn when() -> i64 { std.sys.Clock.wall().ns }
+test "the time, and a time of the test's own" {
+    let before = std.sys.Clock.wall().ns
+    assert before > 1000000000000000000
+    assert when() >= before
+    provide { std.sys.Clock.Fixed } { assert when() == 0 }
+}
 test "layers of one's own" {
     provide { Db.Memory } { assert tickets().len() == 0 }
 }
@@ -51,7 +58,7 @@ const files = more => ({
 const good = app('good', files(''), { database: 'database/app.sqlite' });
 const r = await run(['test', good]);
 same(r.code, 0, 'lynb test', '');
-check(/^6 passed, 0 failed$/m.test(r.out), 'and says how many', r.out);
+check(/^7 passed, 0 failed$/m.test(r.out), 'and says how many', r.out);
 check(!fs.existsSync(good + '/database/app.sqlite'), "the app's own database isn't touched");
 same((await run(['check', good])).out.trim(), `OK: ${good}`, 'the same app builds without its tests');
 const one = await run(['test', good, '--only=each test']);
@@ -60,8 +67,8 @@ check(/^1 passed, 0 failed$/m.test(one.out), 'one of them by its name', one.out)
 const bad = app('bad', files('test "wrong" {\n    assert tickets().len() == 3\n}\ntest "sql" { let _ = Db.run("INSERT INTO nowhere VALUES (1)", ()) }\n'), {});
 const b = await run(['test', bad]);
 same(b.code, 1, 'a test that fails', '');
-check(/^6 passed, 2 failed$/m.test(b.out), 'is counted', b.out);
-check(/Index\.lynb:40/.test(b.out), 'and said with its place in the .lynb file', b.out);
+check(/^7 passed, 2 failed$/m.test(b.out), 'is counted', b.out);
+check(/Index\.lynb:47/.test(b.out), 'and said with its place in the .lynb file', b.out);
 check(/no such table: nowhere/.test(b.out), 'a statement that fails says why', b.out);
 if (process.env.LYN_SHOW) console.log(b.out);
 done('tests');

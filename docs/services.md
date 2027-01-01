@@ -142,6 +142,7 @@ fn shop_name() -> str { let name = Env.get("SHOP_NAME"); if name == "" { "Tea" }
 - While you develop, letters aren't sent: Studio shows them. For real ones, `MAIL_DRIVER=smtp` and `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `MAIL_FROM` stand in `.env`.
 - `Storage` keeps files in `storage/`, and no path leads out of it. `Storage.url` gives an address that works for so many seconds.
 - `Log.write("..")` writes a line for the developer in the terminal.
+- The time is Blood's own: `std.sys.Clock.wall()` is the time of day, `std.sys.Clock.now()` counts nanoseconds for measuring, and `std.sys.Clock.sleep(..)` waits. A test puts a time of its own in their place with `provide { std.sys.Clock.Fixed } { .. }`.
 
 ## Jobs, and work at set times
 

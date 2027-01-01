@@ -17,8 +17,8 @@
 #define LYN_FILES_UPPER true               /* do the files of pages begin with a capital? */
 
 /* What the shared core says in C elsewhere (lyn_names.h says what each is) */
-#define LYN_MW_DEFINE "lyn.middleware(\"%s\", your_function)"
-#define LYN_MW_NEXT "lyn.next"
+#define LYN_MW_DEFINE "fn %s(next: Next) { next.run() }"
+#define LYN_MW_NEXT "next.run()"
 #define LYN_MIGRATION_LACKS(back) ((back) ? "way back: a function with @migration(\"back\")" : "function with @migration")
 #define LYN_TEST_EXAMPLE "    test \"the start page\" {\n        assert true\n    }\n"
 #define LYN_SAY_INIT "@boot"
@@ -75,11 +75,11 @@
 #define LYN_SAY_LIVE_EMIT "live.send"
 #define LYN_SAY_BACKOFF "backoff = \"%.60s\""
 #define LYN_SAY_SERVICE_CALL "lyn.service"
-#define LYN_SAY_MW_NAME "Give it one in a function with @boot: " LYN_MW_DEFINE
-#define LYN_SAY_MW_WHERE "call it in a function with @boot"
-#define LYN_SAY_APP_USE "lyn.use"
-#define LYN_SAY_APP_USE_PATH "lyn.use"
-#define LYN_SAY_APP_MIDDLEWARE "lyn.middleware"
+#define LYN_SAY_MW_NAME "It is a function of the app: " LYN_MW_DEFINE
+#define LYN_SAY_MW_WHERE "it is a function of the app"
+#define LYN_SAY_APP_USE "@middleware"
+#define LYN_SAY_APP_USE_PATH "@middleware"
+#define LYN_SAY_APP_MIDDLEWARE "@middleware"
 #define LYN_SAY_ADMIN_REGISTER "@admin(\"%s\")"
 #define LYN_SAY_ADMIN_FIELDS "fields"
 #define LYN_SAY_CONTEXT "the shared state"

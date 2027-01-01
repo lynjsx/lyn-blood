@@ -26,3 +26,16 @@ pub layer Web.Test: Web {
     fn island(_name: str) -> u64 { 1 }
     fn page(what: u32, _text: str) -> str { if what == 96 { "0" } else { "" }.clone() }
 }
+
+/// Blood's own clock where the server calls in: `std.sys.Clock.wall()`, `.now()`, `.sleep(..)` in a function
+shareable extern service Watch {
+    fn ticks(wall: u32) -> i64 = "lyn_ticks"
+    fn zone(at: i64) -> i64 = "lyn_zone"
+    fn nap(ns: i64) = "lyn_nap"
+}
+pub layer HostClock: std.sys.Clock needs { Watch } {
+    fn now() -> u64 { Watch.ticks(0).to_u64() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: Watch.ticks(1) } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 { Watch.zone(std.i64.div_floor(t.ns, 1000000000)) }
+    fn sleep(d: std.time.Duration) { if d.ns > 0 { Watch.nap(d.ns) } }
+}

@@ -29,6 +29,8 @@ struct LynNext {
     char             msg[512];
 };
 
+static _Thread_local const LynNext *g_around; /* the middleware that runs: what is further in may have refused */
+
 static void let_go(Entry *e) { if (e->drop) e->drop(e->with); free(e->label); free(e->name); free(e->path); }
 
 static void add(const char *name, const char *path, Entry is, const char *who) {
@@ -129,7 +131,10 @@ void lyn_next(LynNext *x) {
         if (x->answered) { fprintf(stderr, "[lyn] a middleware called " LYN_MW_NEXT " twice: the second one does nothing\n"); return; }
         x->answered = true;
         LynReqCtx *prev = lyn_cur_rc();
+        const LynNext *before = g_around;
+        g_around = NULL;
         x->last(rc, x->resp, x->arg);
+        g_around = before;
         lyn_set_cur_rc(prev);
         clear_error(rc); /* what the page or function threw is in the answer already */
         return;
@@ -140,7 +145,10 @@ void lyn_next(LynNext *x) {
     LynReqCtx *prev = lyn_cur_rc();
     lyn_set_cur_rc(rc);
     clear_error(rc);
+    const LynNext *before = g_around;
+    g_around = x;
     if (x->fns[me]->call) x->fns[me]->call(x, x->fns[me]->with); else x->fns[me]->fn(x);
+    g_around = before;
     lyn_set_cur_rc(prev);
     rc->resp = outer;
     if (x->refused) return;
@@ -200,7 +208,7 @@ LynVal *req_get(const char *name) {
 
 /* ---------------- The answer, for code after lyn_next ---------------- */
 
-int res_status(void) { LynReqCtx *rc = lyn_cur_rc(); return rc && rc->resp && rc->resp->status ? rc->resp->status : rc ? rc->page.status : 0; }
+int res_status(void) { LynReqCtx *rc = lyn_cur_rc(); return g_around && g_around->refused && !(rc && rc->page.redirect_url) ? g_around->status : rc && rc->resp && rc->resp->status ? rc->resp->status : rc ? rc->page.status : 0; }
 
 const char *res_header(const char *name) {
     LynReqCtx *rc = lyn_cur_rc();

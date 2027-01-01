@@ -312,7 +312,7 @@ static void api_middlewares(LynApp *app, LynHttpResponse *resp) {
     for (size_t i = 0; i < lyn_arr_len(own); i++) {
         char usage[300];
         snprintf(usage, sizeof(usage), "@middleware(\"%.250s\")", lyn_as_str(lyn_arr_get(own, i), ""));
-        builtin(b, lyn_as_str(lyn_arr_get(own, i), ""), usage, "A middleware of this app (lyn.middleware)");
+        builtin(b, lyn_as_str(lyn_arr_get(own, i), ""), usage, "A middleware of this app: a function that gets next: Next");
     }
     lyn_free(own);
     builtin(b, "permission=\"...\"", "<button permission=\"loans.approve\">", "Shows a tag only to accounts with the permission (hides it; the server function must check too)");

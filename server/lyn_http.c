@@ -874,7 +874,7 @@ static bool failed_page(LynReqCtx *rc, LynHttpResponse *resp) {
 
 /* Puts the layouts around the page, and the document around them all. The title is the page's: a layout's is for pages without
  * one, and that of the inner layout comes before that of the outer */
-static void finish_page(LynReqCtx *rc, LynHttpResponse *resp, char *body, const LynVal *layouts, const LynVal *anns) {
+static void finish_page(LynReqCtx *rc, LynHttpResponse *resp, char *body, const LynVal *layouts, const LynVal *anns, bool guarded) {
     LynApp *app = rc->app;
     bool whole = lyn_strncasecmp(body, "<!doctype", 9) == 0;
     if (whole || lyn_obj_has(anns, "NoLayout")) layouts = NULL;
@@ -893,7 +893,7 @@ static void finish_page(LynReqCtx *rc, LynHttpResponse *resp, char *body, const 
             lynbuf_puts(&slot, "</lyn-slot>");
             free(body); body = lynbuf_steal(&slot);
         }
-        char *wrapped = lyn_render_component(rc, name, lp, body);
+        char *wrapped = (guarded ? lyn_render_page : lyn_render_component)(rc, name, lp, body); /* (handle_page has asked its guards) */
         if (title) lyn_page_set_title(&rc->page, title);
         else if (rc->page.title && *rc->page.title && i > 0) rc->title_slot = lyn_as_str(lyn_arr_get(layouts, i - 1), "");
         free(title);
@@ -917,7 +917,7 @@ static void not_found_page(LynReqCtx *rc, LynHttpResponse *resp) {
     char *body = lyn_render_page(rc, app->notfound_comp, none, "");
     lyn_free(none);
     rc->page.status = 404;
-    if (rc->err_status) free(body); else finish_page(rc, resp, body, app->notfound_layouts, anns);
+    if (rc->err_status) free(body); else finish_page(rc, resp, body, app->notfound_layouts, anns, false);
     if (rc->err_status && !failed_page(rc, resp)) plain_page(resp, 404, "Not Found"); /* the not-found page itself, or its layout, throws */
 }
 
@@ -939,7 +939,8 @@ static void refused(LynReqCtx *rc, LynHttpResponse *resp, int st, const char *er
     lyn_http_resp_init(resp);
     if (rc->page.redirect_url) lyn_http_resp_set_body(resp, rc->page.status, "text/plain", "", 0);
     else if (rc->page.is_raw) lyn_http_resp_set_body(resp, rc->page.status, rc->page.raw_ctype, rc->page.raw_body, rc->page.raw_body_len);
-    else if (json) json_error(resp, st, err);
+    else if (json) json_error(resp, rc->page.not_found ? 404 : st, rc->page.not_found ? "Not Found" : err);
+    else if (rc->page.not_found) { rc->page.not_found = false; not_found_page(rc, resp); }
     else if (st == 401 && has_login_page(rc->app)) {
         lyn_obj_set_str(resp->headers, "Location", "/login");
         lyn_http_resp_set_body(resp, 302, "text/plain", "", 0);
@@ -1026,32 +1027,46 @@ static void page_answer(LynReqCtx *rc, LynHttpResponse *resp, void *arg) {
         free(body);
         not_found_page(rc, resp);
     } else {
-        finish_page(rc, resp, body, pc->layouts, pc->anns);
+        finish_page(rc, resp, body, pc->layouts, pc->anns, true);
         if (rc->err_status) page_thrown(rc, resp);
     }
     if (rc->closed_context) plain_page(resp, 500, "Server Error");
 }
 
-static void handle_page(LynReqCtx *rc, LynHttpResponse *resp, const LynVal *route, const LynVal *params) {
-    LynApp *app = rc->app;
-    const char *cname = lyn_obj_get_str(route, "component", "");
-    LynVal *anns = lyn_obj_get(lyn_obj_get(app->components, cname), "annotations");
-    char err[512] = "";
-    int st = lyn_guard(rc, anns, lyn_obj_get_str(route, "path", ""), err, sizeof(err));
-    if (st == 401 && has_login_page(app)) {
+/* A guard said no to a page */
+static void guard_page(LynReqCtx *rc, LynHttpResponse *resp, int st) {
+    if (st == 401 && has_login_page(rc->app)) {
         lyn_obj_set_str(resp->headers, "Location", "/login");
         lyn_http_resp_set_body(resp, 302, "text/plain", "", 0);
         return;
     }
-    if (st) {
-        if (st == 429) set_retry_after(rc, resp);
-        plain_page(resp, st, st == 401 ? "Sign in first" : st == 429 ? "Too Many Requests" : "Forbidden");
-        return;
+    if (st == 429) set_retry_after(rc, resp);
+    plain_page(resp, st, st == 401 ? "Sign in first" : st == 429 ? "Too Many Requests" : "Forbidden");
+}
+
+/* What guards a layout guards every page in it, and its middleware runs around them: the outermost first, the page's own last */
+static void handle_page(LynReqCtx *rc, LynHttpResponse *resp, const LynVal *route, const LynVal *params) {
+    LynApp *app = rc->app;
+    const char *cname = lyn_obj_get_str(route, "component", "");
+    const LynVal *layouts = lyn_obj_get(route, "layouts");
+    LynVal *anns = lyn_obj_get(lyn_obj_get(app->components, cname), "annotations");
+    char err[512] = "";
+    int st = 0;
+    LynVal *mw = lyn_arr();
+    for (size_t i = 0; !st && i <= lyn_arr_len(layouts); i++) {
+        const bool page = i == lyn_arr_len(layouts);
+        const char *name = page ? lyn_obj_get_str(route, "path", "") : lyn_as_str(lyn_arr_get(layouts, i), "");
+        const LynVal *a = page ? anns : lyn_obj_get(lyn_obj_get(app->components, name), "annotations");
+        st = lyn_guard(rc, a, name, err, sizeof(err));
+        for (size_t k = 0; k < lyn_arr_len(middleware_of(a)); k++) lyn_arr_push(mw, lyn_clone(lyn_arr_get(middleware_of(a), k)));
     }
-    PageCall pc = {cname, anns, params, lyn_obj_get(route, "layouts")};
-    const LynVal *mw = middleware_of(anns);
-    if (!mw) page_answer(rc, resp, &pc);
-    else if (!lyn_mw_run(rc, resp, mw, page_answer, &pc, &st, err, sizeof(err))) refused(rc, resp, st, err, wants_json(rc->req));
+    if (st) guard_page(rc, resp, st);
+    else {
+        PageCall pc = {cname, anns, params, layouts};
+        if (!lyn_arr_len(mw)) page_answer(rc, resp, &pc);
+        else if (!lyn_mw_run(rc, resp, mw, page_answer, &pc, &st, err, sizeof(err))) refused(rc, resp, st, err, wants_json(rc->req));
+    }
+    lyn_free(mw);
 }
 
 static void handle_storage(LynReqCtx *rc, LynHttpResponse *resp) {

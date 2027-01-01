@@ -332,7 +332,7 @@ fn Parser.type_(mut p: Parser, file: u64, ns: str, at: u64) -> Decl fails { Wron
 // ---------------- types ----------------
 
 /// The names of Lyn that stand bare in a .lynb file
-pub const OURS: [str; 16] = ["Node", "Db", "DbError", "Ran", "Refused", "Page", "Request", "Auth", "Session", "Cache", "Mail", "Storage", "Queue", "Live", "Log", "Env"]
+pub const OURS: [str; 18] = ["Node", "Next", "Response", "Db", "DbError", "Ran", "Refused", "Page", "Request", "Auth", "Session", "Cache", "Mail", "Storage", "Queue", "Live", "Log", "Env"]
 priv const BUILT_IN: [str; 24] = ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "bool", "str", "Vec", "Option", "Map", "Set", "Result", "Box", "view", "fn", "mut", "move", "NotFound", "Ordering"]
 
 pub fn has(l: [str], s: str) -> bool { for x in l { if x == s { return true } }; false }
@@ -417,6 +417,16 @@ pub fn Project.settle(mut pr: Project) {
 pub fn Project.lookup(pr: Project, ns: str, name: str) -> Option<u64> {
     if pr.by_name.get_cloned("$ns.$name") is .Some(i) { return .Some(i) }
     pr.by_name.get_cloned(name)
+}
+/// A middleware: a function that gets `next: Next` and nothing else
+pub fn Decl.around(d: Decl) -> bool { d.k is .Fn && !d.comp && d.params.len() == 1 && d.params[0].ty == "lyn.Next" }
+/// The middleware that a name in @middleware("staff_hours") means: in this folder, by its full name, or the only one in the app
+pub fn Project.middleware(pr: Project, ns: str, name: str) -> Option<u64> {
+    if pr.lookup(ns, name) is .Some(i) { if pr.decls[i].around() { return .Some(i) } }
+    let found: Option<u64> = .None
+    let n: u64 = 0
+    for i in 0..pr.decls.len() { if pr.decls[i].name == name && pr.decls[i].around() { n += 1; found = .Some(i) } }
+    if n == 1 { found } else { .None }
 }
 /// A component's tag: in this folder, by its full name, or the only one of that name in the app
 pub fn Project.component(pr: Project, ns: str, tag: str) -> Option<u64> {

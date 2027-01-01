@@ -1,8 +1,11 @@
 /* Between an app, which is a library made of Blood, and Lyn's server, which has loaded it. The server gives a table of its
  * functions, and takes a function that ends a call which can't go on: see server/lyn_blood.c. */
+#define _DEFAULT_SOURCE
+#include <errno.h>
 #include <setjmp.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 typedef struct {
     void     (*out)(uint32_t what, const uint8_t *p, size_t n);
@@ -35,3 +38,12 @@ void lyn_set_host(uint64_t table) { host = *(const LynHost *)(uintptr_t)table; h
 void lyn_out(uint32_t what, const uint8_t *p, size_t n) { host.out(what, p, n); }
 uint64_t lyn_ask(uint32_t what, const uint8_t *p, size_t n) { return host.ask(what, p, n); }
 void lyn_answer(uint8_t *p, size_t n) { host.answer(p, n); }
+
+/* For the clock (sdk/lyn/host.blood): nanoseconds, how far the local time is from UTC, in seconds, and a sleep. The signal with which the
+ * server ends a call that takes too long ends the sleep with it. */
+int64_t lyn_ticks(uint32_t wall) { struct timespec t; clock_gettime(wall ? CLOCK_REALTIME : CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec; }
+int64_t lyn_zone(int64_t at) { time_t t = (time_t)at; struct tm tm; return localtime_r(&t, &tm) ? (int64_t)tm.tm_gmtoff : 0; }
+void lyn_nap(int64_t ns) {
+    struct timespec t = { (time_t)(ns / 1000000000), (long)(ns % 1000000000) };
+    while (nanosleep(&t, &t) != 0 && errno == EINTR) {}
+}

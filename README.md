@@ -73,6 +73,7 @@ Works, with tests:
 - pages from files, with values from their address, layouts and a page for wrong addresses; components with values, handlers and markup of their own, drawn by the server or by the browser
 - state, `context` (a state that the whole page shares), `live` (a value that every open page asks for again after `Live.send`), handlers, attributes and text that follow it; `if`, `for`, `match` and an early `return` that follow it
 - calls of server functions with exact numbers, refusals (`Refused`) that a handler can catch, endpoints with `@route`
+- middleware: a function around every request, an address, a page or a function
 - the services `Db` (SQLite), `Page`, `Request`, `Auth`, `Session`, `Cache`, `Mail`, `Storage`, `Queue` with `@job`, `Live`, `Log`, `Env`; `@schedule`; `@service` with a process of its own
 - `lynb new`, `serve`, `check`, `test`, `build`, `list`, `migrate`, `make:page`, `make:component`, `make:migration`
 - marks such as `@auth` and `@rate_limit`, read strictly: one that is written wrongly is a mistake, not a guard that guards nothing
@@ -82,7 +83,7 @@ Works, with tests:
 
 Not there yet:
 
-- `call` with an address of another server, middleware of an app, gates, migrations in Blood, social sign-in, file uploads
+- `call` with an address of another server, gates, migrations in Blood, social sign-in, file uploads
 - a query builder: the database speaks SQL. PostgreSQL and MySQL are in the server, but nobody tried them from Blood
 - in the browser's code: closures over what the server is asked for, `Map`, texts of bytes. Each is a compile error that says so
 - a component kit

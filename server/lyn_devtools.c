@@ -81,7 +81,7 @@ LynVal *lyn_port_studio_text(void) {
         {"servicesEmpty", "No function has <code>@service(\"name\")</code>. With it <code>lynb serve --split</code> runs the function in "
                           "a process of its own."},
         {"rpcPlaceholder", "Function of the server (e.g. ui.pages.order_tickets)"},
-        {"middlewareEmpty", "An app in Blood has no middleware of its own yet. The built-in security headers and the cross-site check are always there."},
+        {"middlewareEmpty", "No middleware of the app stands around every request: a function with <code>@middleware</code> that gets <code>next: Next</code> does. The built-in security headers and the cross-site check are always there."},
         {"accountsEmpty", "No accounts discovered. Name the accounts table in lyn.json: <code>\"auth\": {\"table\": \"users\"}</code>, "
                           "or create a <code>users</code> table."},
         {"dbNotConnected", "No database connected. Set <code>\"database\": \"database/app.sqlite\"</code> in lyn.json."},

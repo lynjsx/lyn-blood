@@ -28,6 +28,7 @@ pub layer Db.Memory: Db needs { Lite } {
 }
 pub layer Page.Test: Page needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
 pub layer Request.Test: Request needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
+pub layer Response.Test: Response needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
 pub layer Auth.Test: Auth needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
 pub layer Session.Test: Session needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
 pub layer Cache.Test: Cache needs { Lite } { fn ask(what: u32, args: str) -> str { tried_or_stop(what, args) } }
