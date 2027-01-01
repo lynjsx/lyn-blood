@@ -235,10 +235,19 @@ void lyn_mysql_bye(LynRemote *r) { r->seq = 0; send_packet(r, "\1", 1); }
 
 /* ---------------- Statements ---------------- */
 
-typedef struct { char *name; uint8_t type; bool is_unsigned, is_bytes; } Column;
+typedef struct { char *name; uint8_t type; bool is_unsigned, is_bytes, is_worked_out; } Column;
 
 /* A BLOB and a BINARY have no characters (number 63); dates, numbers and JSON say so, too */
 static LynVal *letters(const Column *c, const char *s, size_t n) { return c->is_bytes ? lyn_bytes(s, n) : lyn_strn(s, n); }
+
+/* 2 + ? is a DECIMAL with 30 places, -3.000000000000000000000000000000: those that say nothing go. A column keeps its own, 12.50 */
+static LynVal *decimal(const Column *c, const char *s, size_t n) {
+    if (c->is_worked_out && memchr(s, '.', n)) {
+        while (s[n - 1] == '0') n--;
+        if (s[n - 1] == '.') n--;
+    }
+    return lyn_remote_number(s, n);
+}
 
 static LynVal *whole(uint64_t v, size_t size, bool is_unsigned) {
     if (is_unsigned) {
@@ -285,7 +294,7 @@ static LynVal *binary_value(Packet *p, const Column *c) {
         }
     }
     const char *s = text(p, &n);
-    return c->type == 0 || c->type == 246 ? lyn_remote_number(s, n) : letters(c, s, n);
+    return c->type == 0 || c->type == 246 ? decimal(c, s, n) : letters(c, s, n);
 }
 
 static LynVal *text_value(Packet *p, const Column *c) {
@@ -294,7 +303,8 @@ static LynVal *text_value(Packet *p, const Column *c) {
     const char *s = text(p, &n);
     char room[64];
     switch (c->type) {
-        case 0: case 1: case 2: case 3: case 8: case 9: case 13: case 246: return lyn_remote_number(s, n);
+        case 0: case 246: return decimal(c, s, n);
+        case 1: case 2: case 3: case 8: case 9: case 13: return lyn_remote_number(s, n);
         case 4: case 5: snprintf(room, sizeof(room), "%.*s", (int)(n < 60 ? n : 60), s); return lyn_double(strtod(room, NULL));
     }
     return letters(c, s, n);
@@ -320,7 +330,8 @@ static bool answer(LynRemote *r, bool prepared, bool want, LynDone *done) {
         if (i < cols) {
             size_t n = 0;
             const char *s = "";
-            for (int k = 0; k < 5; k++) s = text(&p, &n); /* catalog, schema, table, its real name, and the name */
+            bool of_table = false;
+            for (int k = 0; k < 5; k++) { s = text(&p, &n); if (k == 3) of_table = n > 0; } /* catalog, schema, table, its real name, and the name */
             c[i].name = lyn_strndup(s, n);
             text(&p, &n);
             bytes(&p, 1);
@@ -329,6 +340,7 @@ static bool answer(LynRemote *r, bool prepared, bool want, LynDone *done) {
             c[i].type = (uint8_t)bytes(&p, 1);
             c[i].is_bytes = plain && (c[i].type == 15 || (c[i].type >= 249 && c[i].type <= 254));
             c[i].is_unsigned = (bytes(&p, 2) & 0x20) != 0;
+            c[i].is_worked_out = bytes(&p, 1) == 30 && !of_table;
             if (p.short_) ok = lyn_remote_broken(r, "a column");
         } else if (!is_eof(&p)) ok = lyn_remote_broken(r, "columns");
         free(p.data);

@@ -617,6 +617,8 @@ char *lyn_own_sql(const LynDb *db, const char *sql) {
                 swap(&s, from, to);
                 from[0] = to[0] = '(';
                 swap(&s, from, to);
+                from[0] = to[0] = ',';
+                swap(&s, from, to);
             }
             swap(&s, "data TEXT", "data LONGTEXT");
             swap(&s, "TEXT NOT NULL DEFAULT ''", "LONGTEXT NOT NULL DEFAULT ('')");
@@ -672,9 +674,11 @@ bool lyn_own_script(LynDb *db, const char *sql) {
             db->quiet = true;
             ok = lyn_db_exec_script(db, own);
             db->quiet = quiet;
-            /* two processes that start at once: the other one made it in between */
+            /* two processes that start at once: the other one made it in between (and the question for it has an error of its own) */
+            char why[sizeof(db->last_err)];
+            snprintf(why, sizeof(why), "%s", db->last_err);
             if (!ok && *name) ok = *table ? lyn_db_has_index(db, table, name) : lyn_db_has_table(db, name);
-            if (!ok && !quiet) fprintf(stderr, "[lyn] SQL: %s in: %.200s\n", db->last_err, own);
+            if (!ok && !quiet) fprintf(stderr, "[lyn] SQL: %s in: %.200s\n", why, own);
             free(own);
         }
         free(one);
