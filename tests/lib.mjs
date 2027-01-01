@@ -202,6 +202,8 @@ export async function open(s, url, { jar = {}, wait = true, events = false } = {
       w.structuredClone = structuredClone;
       w.EventSource = class { static all = []; constructor(at) { this.at = at; w.EventSource.all.push(this); } addEventListener() {} close() {} }; // a test says what comes
       if (events) w.EventSource = streams(s, open, w);
+      const begin = w.XMLHttpRequest.prototype.open; // (jsdom's own, with the cookies that fetch has)
+      w.XMLHttpRequest.prototype.open = function (...a) { for (const [k, v] of Object.entries(jar)) w.document.cookie = `${k}=${v}; path=/`; return begin.apply(this, a); };
       w.fetch = async (u, options = {}) => {
         busy++;
         try {

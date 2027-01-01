@@ -55,7 +55,7 @@ make                          # makes bin/lynb
 ./bin/lynb serve my-app       # http://127.0.0.1:8080
 ```
 
-`examples/board`, `examples/site` and `examples/kanban` (accounts, roles, live pages, jobs) are there to try and to read: `./bin/lynb serve examples/board`.
+`examples/board`, `examples/site` and `examples/kanban` (accounts, roles, live pages, files, jobs) are there to try and to read: `./bin/lynb serve examples/board`.
 
 `./bin/lynb help` names the other commands. The tests need Node.js 22 or newer, for the browser's side:
 

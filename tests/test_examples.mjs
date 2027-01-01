@@ -63,7 +63,7 @@ same((await run(['test', example('site')])).code, 0, 'site: its own tests');
 { // ---- kanban ----
   const dir = example('kanban');
   const t = await run(['test', dir]);
-  check(t.code === 0 && /4 passed, 0 failed/.test(t.out), 'kanban: its own tests', t.out);
+  check(t.code === 0 && /5 passed, 0 failed/.test(t.out), 'kanban: its own tests', t.out);
   await run(['migrate', dir]);
   const s = await serve(dir, { env: { DEMO_PASSWORD: 'tea and cake', LYN_JOBS: 'off' } });
   const enter = async who => {
@@ -103,6 +103,18 @@ same((await run(['test', example('site')])).code, 0, 'site: its own tests');
   same([jordan.all('.comment').length, jordan.find('[name=points]').value, jordan.all('#delete').length], [2, '8', 1], 'kanban: a task, open');
   await jordan.type('#say input', 'And on a phone?'); await jordan.submit('#say');
   same(jordan.all('.comment').at(-1).textContent, 'Jordan Cruz And on a phone?', 'kanban: a comment');
+  const give = async (p, name, text, until) => {
+    const e = p.find('#file');
+    Object.defineProperty(e, 'files', { configurable: true, value: [new p.window.File([text], name)] });
+    e.dispatchEvent(new p.window.Event('change', { bubbles: true }));
+    await p.until(until, `the answer about ${name}`);
+  };
+  await give(jordan, 'plan <1>.txt', 'With arrows, and by keyboard', () => jordan.find('.file'));
+  same([jordan.all('.file a').map(e => e.textContent), jordan.all('.problem').length], [['plan 1.txt'], 0], 'kanban: a file');
+  same((await ask(s, jordan.find('.file a').getAttribute('href'))).text, 'With arrows, and by keyboard', 'kanban: what its link gives');
+  await give(jordan, 'run.sh', '', () => jordan.find('.problem'));
+  same([jordan.all('.file').length, jordan.all('.problem').length], [1, 1], 'kanban: an empty one is refused');
+  await maya.until(() => column(maya, 1).querySelector('.has')?.textContent === '1 file', 'the card on the other page says so');
   await jordan.type('[name=title]', 'Drag cards'); await jordan.type('[name=points]', '41'); await jordan.submit('#edit');
   same([jordan.text('.problem').startsWith('0 to 40'), jordan.all('#edit').length], [true, 1], 'kanban: too many points');
   await jordan.type('[name=points]', '13'); await jordan.submit('#edit');

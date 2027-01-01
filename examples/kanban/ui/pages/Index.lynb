@@ -33,6 +33,8 @@ fn Index(task: u64 = 0) -> Node {
     let form: Option<app.board.Task> = state(.None)
     let said: Vec<app.board.Comment> = state(if task == 0 { [] } else { app.board.comments(task) })
     let words = state("")
+    let kept: Vec<app.board.Shown> = state(if task == 0 { [] } else { app.board.files(task) })
+    let sent = call(app.board.attach)
     let problem = state("")
 
     return (
@@ -78,11 +80,12 @@ fn Index(task: u64 = 0) -> Node {
                             if t.column_id == c.id && fits(t, search, only_high, mine) {
                                 <article key={t.id} draggable={if may_edit { "true" } else { "false" }} class={match t.priority { .High => "card high", .Medium => "card", .Low => "card low" }}
                                     onDragStart={() => dragged = t.id}
-                                    onClick={() => { open = t.id; form = .Some(t); words = ""; said = app.board.comments(t.id) }}>
+                                    onClick={() => { open = t.id; form = .Some(t); words = ""; said = app.board.comments(t.id); kept = app.board.files(t.id) }}>
                                     <h3>{t.title}</h3>
                                     <p>
                                         {if t.due != "" { <span class={if t.late && !c.is_done { "late" } else { "" }}>{t.due}</span> }}
                                         {if t.comments > 0 { <span class="said">{t.comments} said</span> }}
+                                        {if t.files > 0 { <span class="has">{t.files} {if t.files == 1 { "file" } else { "files" }}</span> }}
                                         <span class="points">{t.points}</span>
                                         {if may_edit && i > 0 { <button class="back" title="One column back" onClick={(e) => { e.stopPropagation(); board = app.board.move_to(t.id, board.columns[i - 1].id, 0) catch { Refused { text, .. } => { problem = text; return } } }}>←</button> }}
                                         {if may_edit && i + 1 < board.columns.len() { <button class="on" title="One column on" onClick={(e) => { e.stopPropagation(); board = app.board.move_to(t.id, board.columns[i + 1].id, 0) catch { Refused { text, .. } => { problem = text; return } } }}>→</button> }}
@@ -120,6 +123,16 @@ fn Index(task: u64 = 0) -> Node {
                                 }}>Delete</button> }}
                             </form>
                         } else { <p>{t.about}</p> }}
+                        {for f in kept { <p key={f.id} class="file"><a href={f.url} target="_blank">{f.name}</a> <span class="quiet">{f.kb} KB</span></p> }}
+                        {if may_edit {
+                            <label>Add a file, up to 5 MB <input id="file" type="file" disabled={sent.loading} onChange={(e) => {
+                                if e.target.files.len() == 0 { return }
+                                problem = ""
+                                sent.run(t.id, e.target.files[0])
+                                if sent.error != "" { problem = sent.error } else { kept = sent.data }
+                            }} /></label>
+                        }}
+                        {if sent.loading { <progress value={sent.progress} max="100">{sent.progress}%</progress> }}
                         {for s in said { <p key={s.id} class="comment"><b>{s.name}</b> {s.body}</p> }}
                         {if may_edit {
                             <form id="say" onSubmit={(e) => {

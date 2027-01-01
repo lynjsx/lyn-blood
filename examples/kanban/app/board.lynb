@@ -6,10 +6,13 @@ enum Priority { High, Medium, Low }
 struct Column { id: u64, name: str, color: str, most: u64, is_done: bool }
 struct Task {
     id: u64, column_id: u64, title: str, about: str, priority: Priority, points: u64,
-    user_id: u64, who: str, color: str, due: str, late: bool, comments: u64,
+    user_id: u64, who: str, color: str, due: str, late: bool, comments: u64, files: u64,
 }
 struct Board { columns: Vec<Column>, tasks: Vec<Task> }
 struct Comment { id: u64, name: str, body: str }
+struct File { id: u64, name: str, path: str, size: u64 }
+/// One for the page: with an address that works for ten minutes
+struct Shown { id: u64, name: str, url: str, kb: u64 }
 struct Person { id: u64, name: str }
 
 @auth
@@ -19,7 +22,8 @@ fn load() -> Board {
         tasks: Db.all("""
             SELECT t.id, t.column_id, t.title, t.about, t.priority, t.points, COALESCE(t.user_id, 0) AS user_id,
                 COALESCE(u.name, 'nobody') AS who, COALESCE(u.color, '#64748b') AS color, t.due,
-                t.due <> '' AND t.due < date('now') AS late, (SELECT count(*) FROM comments c WHERE c.task_id = t.id) AS comments
+                t.due <> '' AND t.due < date('now') AS late, (SELECT count(*) FROM comments c WHERE c.task_id = t.id) AS comments,
+                (SELECT count(*) FROM files f WHERE f.task_id = t.id) AS files
             FROM tasks t LEFT JOIN users u ON u.id = t.user_id ORDER BY t.position, t.id
             """, ()),
     }
@@ -85,10 +89,13 @@ fn save(form: Task) -> Board fails { Refused } {
 @permission("tasks.delete")
 fn remove(id: u64) -> Board fails { Refused } {
     is_there(id)?
+    let kept: Vec<str> = Db.all("SELECT path FROM files WHERE task_id = ?", id)
     Db.begin()
     Db.run("DELETE FROM comments WHERE task_id = ?", id)
+    Db.run("DELETE FROM files WHERE task_id = ?", id)
     Db.run("DELETE FROM tasks WHERE id = ?", id)
     Db.commit()
+    for path in kept { Storage.remove(path) }
     changed()
 }
 
@@ -108,6 +115,36 @@ fn say(task: u64, body: str) -> Vec<Comment> fails { Refused } {
     comments(task)
 }
 
+@auth
+fn files(task: u64) -> Vec<Shown> {
+    let all: Vec<File> = Db.all("SELECT id, name, path, size FROM files WHERE task_id = ? ORDER BY id DESC", task)
+    let l: Vec<Shown> = []
+    for f in all { l.push(Shown { id: f.id, name: f.name.clone(), url: Storage.url(f.path, 600), kb: (f.size + 1023) / 1024 }) }
+    l
+}
+
+@permission("tasks.edit")
+@rate_limit("20/1m")
+@route("POST", "/tasks/{id}/files")
+fn attach(id: u64, file: Upload) -> Vec<Shown> fails { Refused } {
+    is_there(id)?
+    file.check(5_000_000, ["image/*", "application/pdf", "application/zip", "text/*", "application/json"])?
+    let path = file.store("tasks/$id")
+    Db.run("INSERT INTO files (task_id, user_id, name, path, kind, size) VALUES (?, ?, ?, ?, ?, ?)", (id, app.accounts.me().id, file.name, path, file.kind, file.size))
+    Live.send("board")
+    files(id)
+}
+
+test "a file stays with its task" {
+    Auth.login(1)
+    let list = attach(1, lyn.a_file("notes.txt", std.bytes.of_str("Tea at four")))?
+    assert list.len() == 1 && list[0].name == "notes.txt" && list[0].kb == 1
+    let said = ""
+    attach(77, lyn.a_file("a.txt", std.bytes.of_str("a"))) catch { Refused { text, .. } => { said = text.clone(); files(1) } }
+    assert said != ""
+    let _ = remove(1)?
+    assert files(1).len() == 0
+}
 test "a task goes in front of another" {
     Auth.login(1)
     let b = move_to(1, 2, 3)?
