@@ -42,6 +42,7 @@ DROP TABLE orders;
 - `INTEGER PRIMARY KEY AUTOINCREMENT` in a migration is an id that counts up by itself, on all of them: Lyn says it as the server wants it. Columns that point to one are `BIGINT`, with `FOREIGN KEY (order_id) REFERENCES orders (id)` on a line of its own.
 - MySQL wants a length for a text that is unique or has a first value: `VARCHAR(190)`.
 - Bytes are `BLOB` in SQLite and MySQL (`LONGBLOB` above 64 KB), and `BYTEA` in PostgreSQL. SQLite takes that word as well, so the tests of an app on PostgreSQL go on working.
+- Values are `?` everywhere. A `?` that PostgreSQL has for JSON is written `??`.
 - `"name"` is a name and `'text'` is a text, also on MySQL, and `||` puts texts together.
 - MySQL finds `Ann@example.com` when you ask for `ann@example.com`; the others don't. Write such values in one way, as `lynb new` does.
 - After a statement that failed inside of a transaction PostgreSQL takes nothing more before the end, and `Db.commit()` fails. Put what may fail into a `Db.begin()` of its own inside.

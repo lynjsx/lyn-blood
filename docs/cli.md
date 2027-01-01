@@ -47,6 +47,8 @@ Each key can be left out. `"sources"` are the folders with code; `"navigation": 
 | --- | --- |
 | `APP_ENV` | `production` for visitors: no Studio, no messages of mistakes |
 | `APP_KEY` | signs cookies and addresses: 32 characters or more, from `openssl rand -hex 32` |
+| `DATABASE_URL` | the address of a [PostgreSQL, MySQL or MariaDB server](databases.md), in place of `"database"` in `lyn.json` |
+| `LIVE_STORE` | `database`: live pages follow each other over two servers of the app |
 | `TRUSTED_PROXIES` | the address of the web server in front |
 | `LYN_TIMEOUT` | how many seconds a request may take: 30 |
 | `LYN_KEEP_ALIVE_SECONDS` | how long a connection waits for its next request: 5. 0 closes it after each answer |

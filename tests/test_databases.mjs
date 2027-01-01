@@ -158,6 +158,18 @@ fn inside(outer: bool, inner: bool) -> Vec<str> {
     Db.run("DELETE FROM teas WHERE name IN ('outer', 'inner')", ())
     l
 }
+/// Two rows, one after the other: two that begin at different ends wait for each other
+@public
+fn cross(first: str, then: str, goes_on: bool) -> str {
+    Db.begin()
+    Db.run("UPDATE teas SET stock = stock + 1 WHERE name = ?", first)
+    std.sys.Clock.sleep(std.time.millis(700))
+    if !goes_on { Db.run("UPDATE teas SET stock = stock + 1 WHERE name = ?", then); Db.commit(); return "both" }
+    let failed = (try Db.run("UPDATE teas SET stock = stock + 1 WHERE name = ?", then)).is_err()
+    let _ = try Db.run("INSERT INTO plain (k) VALUES (99)", ())
+    Db.commit() catch { _ => { Db.rollback() catch { _ => {} }; return "nothing" } }
+    if failed { "one" } else { "both" }
+}
 @public
 fn sell(name: str) -> bool { Db.run("UPDATE teas SET stock = stock - 1 WHERE name = ? AND stock > 0", name).changes == 1 }
 @public
@@ -418,6 +430,14 @@ async function against(kind, base) {
     ok(there.text('ul').includes('Oolong'), 'a page of the other server follows', there.text('ul') + two.log);
     here.close(); there.close();
     is((await post(s, 'me', [], cookie)).json, 'ann@example.com 3', 'who was signed in still is, after a new start');
+    // Two that wait for each other: the server ends one of them, and nothing of that one is kept
+    for (const goes_on of [false, true]) {
+      await post(s, 'sql', ["UPDATE teas SET stock = 0"]);
+      const both = await Promise.all([post(s, 'cross', ['Mint', 'Assam', goes_on]), post(two, 'cross', ['Assam', 'Mint', goes_on])]), said = both.map(r => r.status === 200 ? r.json : r.status).sort();
+      is(said, goes_on ? ['both', 'nothing'] : [500, 'both'], `a deadlock${goes_on ? ' that the app catches' : ''}: one gets through`);
+      is((await post(s, 'teas')).json.filter(t => t.name !== 'Oolong').map(t => t.stock), [1, 1], 'and only what that one wrote is there');
+    }
+    is(await caller(s)('ask', text_of('SELECT COUNT(*) FROM plain WHERE k = 99')), '1', 'what comes after the failure isn\u2019t kept either');
     await two.stop();
     two = null;
 
