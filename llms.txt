@@ -65,7 +65,7 @@ fn Teas(search: str = "") -> Node {
 
 ## Services, in `.lynb` files
 
-- `Db.all(sql, args)`, `Db.first`, `Db.value<T>`, `Db.run` (gives `changes`, `id`), `Db.begin/commit/rollback`. Args: `()`, one value, or `(a, b)`. Rows become structs by column names; NULL needs `Option`.
+- `Db.all(sql, args)`, `Db.first`, `Db.value<T>`, `Db.run` (gives `changes`, `id`), `Db.begin/commit/rollback`. Args: `()`, one value, or `(a, b)`. Rows become structs by column names; NULL needs `Option`, a BLOB is a `Vec<u8>`, dates are `str`. SQLite, or `DATABASE_URL=postgres://..` or `mysql://..` in `.env`; `lynb test` always uses SQLite. In migrations `id INTEGER PRIMARY KEY AUTOINCREMENT` works on all of them.
 - `Page.title/description/stylesheet/status/not_found/redirect`; `Page.go(to)` in handlers. `Request.query/param/header/path/method/ip`.
 - `Auth.user<T>()`, `Auth.login(id)`, `Auth.logout()`, `Auth.hash`, `Auth.verify`, `Auth.can`, `Auth.signed_in`; `Session.get<T>/set/remove`; `Cache.get<T>/set/remove/increment`; `Mail.send(to, subject, text)`; `Storage.put/get/remove/url`; `Queue.add(job, value)` with `@job("name")`; `@schedule("0 7 * * *")`; `Live.allow` in `@boot`, `Live.send`, and `live(channel, f(x))` in a component; `let find = call(find_teas)` in a component, `find.run(word)` in a handler, `find.data/loading/error/status/code` in the markup; `Log.write`; `Env.get`.
 - Middleware: a function with the only parameter `next: Next` that calls `next.run()`; `@middleware` above it: around every request, `@middleware("/staff")`: below an address; `@middleware("its_name")` above a page, endpoint or server function names it. `Request.set(name, v)`/`Request.get<T>(name)`, `Response.status/header/set_header/body/send`.
@@ -91,7 +91,10 @@ lynb test my-app
 - [Components](docs/components.md)
 - [Pages](docs/pages.md)
 - [Server functions](docs/server-functions.md)
+- [Middleware](docs/middleware.md)
 - [Services](docs/services.md)
+- [PostgreSQL, MySQL and MariaDB](docs/databases.md)
+- [Files from visitors](docs/uploads.md)
 - [Testing](docs/testing.md)
 - [Commands and settings](docs/cli.md)
 - [Limits](docs/limits.md)

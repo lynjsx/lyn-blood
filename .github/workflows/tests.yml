@@ -46,3 +46,63 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: make
       - run: make test
+
+  # An app on a database server, with everything of Lyn that has tables. MySQL itself, not MariaDB: its sign-in and some of its
+  # SQL are its own
+  databases:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: PostgreSQL 17
+            image: postgres:17
+            port: 5432
+            variable: LYN_TEST_PGSQL
+            url: postgres://postgres:lyn@127.0.0.1:5432/postgres
+            health: --health-cmd "pg_isready -h 127.0.0.1 -U postgres" --health-interval 3s --health-timeout 3s --health-retries 30
+          - name: MySQL 8.4
+            image: mysql:8.4
+            port: 3306
+            variable: LYN_TEST_MYSQL
+            url: mysql://root:lyn@127.0.0.1:3306/mysql
+            # Over TCP: the server that only sets the image up answers on its socket before the real one is ready
+            health: --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -plyn" --health-interval 3s --health-timeout 3s --health-retries 40
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      db:
+        image: ${{ matrix.image }}
+        env: # each image reads only its own
+          POSTGRES_PASSWORD: lyn
+          MYSQL_ROOT_PASSWORD: lyn
+        ports:
+          - ${{ matrix.port }}:${{ matrix.port }}
+        options: ${{ matrix.health }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: SQLite
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev sqlite3
+      - name: Blood
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$BLOOD_VERSION" --root "$HOME/.blood"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: npm ci --ignore-scripts
+      - run: make
+      - name: The tests on this server
+        # Without its address the test leaves the server out and says so: the last line makes sure that it ran here
+        shell: bash # (with pipefail)
+        env:
+          URL: ${{ matrix.url }}
+          VARIABLE: ${{ matrix.variable }}
+        run: |
+          env "$VARIABLE=$URL" node tests/test_databases.mjs | tee "$RUNNER_TEMP/databases.log"
+          grep "ran on" "$RUNNER_TEMP/databases.log"

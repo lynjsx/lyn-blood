@@ -15,7 +15,38 @@
 static const char *text(const LynVal *a, size_t i) { return lyn_as_str(lyn_arr_get(a, i), ""); }
 static int64_t number(const LynVal *a, size_t i) { return lyn_as_int(lyn_arr_get(a, i), 0); }
 
+/* A BLOB is a Vec<u8> in Blood, and that is a list of numbers */
+static bool has_bytes(const LynVal *v) {
+    if (v->type == LYN_STR) return v->own & LYN_BYTES;
+    for (size_t i = 0; v->type == LYN_ARR && i < v->u.a.len; i++) if (has_bytes(v->u.a.items[i])) return true;
+    for (size_t i = 0; v->type == LYN_OBJ && i < v->u.o.len; i++) if (has_bytes(v->u.o.entries[i].val)) return true;
+    return false;
+}
 static void put(LynBuf *out, const LynVal *v) {
+    if (v && has_bytes(v)) {
+        lynbuf_putc(out, v->type == LYN_OBJ ? '{' : '[');
+        if (v->type == LYN_STR) {
+            lynbuf_reserve(out, v->u.s.len * 4 + 1);
+            for (size_t i = 0; i < v->u.s.len; i++) {
+                const unsigned c = (unsigned char)v->u.s.ptr[i];
+                if (i) lynbuf_putc(out, ',');
+                if (c > 99) lynbuf_putc(out, (char)('0' + c / 100));
+                if (c > 9) lynbuf_putc(out, (char)('0' + c / 10 % 10));
+                lynbuf_putc(out, (char)('0' + c % 10));
+            }
+        }
+        for (size_t i = 0; v->type == LYN_ARR && i < v->u.a.len; i++) { if (i) lynbuf_putc(out, ','); put(out, v->u.a.items[i]); }
+        for (size_t i = 0; v->type == LYN_OBJ && i < v->u.o.len; i++) {
+            LynVal *name = lyn_str(v->u.o.entries[i].key);
+            if (i) lynbuf_putc(out, ',');
+            put(out, name);
+            lynbuf_putc(out, ':');
+            put(out, v->u.o.entries[i].val);
+            lyn_free(name);
+        }
+        lynbuf_putc(out, v->type == LYN_OBJ ? '}' : ']');
+        return;
+    }
     char *s = v ? lyn_json_stringify(v) : lyn_strdup("null");
     lynbuf_append(out, s, strlen(s));
     free(s);
@@ -28,20 +59,43 @@ static LynServed denied(const LynDb *db, char *why, size_t cap) {
     return LYN_DENIED;
 }
 
+/* The values of a statement; bytes come as {"bytes":"<hex>"} */
+static LynVal *values_of(const LynVal *given) {
+    LynVal *own = lyn_arr();
+    for (size_t i = 0; i < lyn_arr_len(given); i++) {
+        const LynVal *v = lyn_arr_get(given, i);
+        if (v->type != LYN_OBJ) { lyn_arr_push(own, lyn_clone(v)); continue; }
+        const char *hex = lyn_obj_get_str(v, "bytes", "");
+        size_t n = strlen(hex) / 2;
+        uint8_t *b = (uint8_t *)malloc(n + 1);
+        if (!b) abort();
+        if (!lyn_hex_decode(hex, b, n + 1, &n)) n = 0;
+        lyn_arr_push(own, lyn_bytes((const char *)b, n));
+        free(b);
+    }
+    return own;
+}
+static bool adds_a_row(const char *sql) {
+    for (; *sql; sql++) if (((*sql | 32) == 'i' && lyn_strncasecmp(sql, "INSERT", 6) == 0) || ((*sql | 32) == 'r' && lyn_strncasecmp(sql, "REPLACE", 7) == 0)) return true;
+    return false;
+}
+
 static LynServed ask_db(LynDb *db, uint32_t what, const LynVal *a, LynBuf *out, char *why, size_t cap) {
     if (!db) return denied(db, why, cap);
-    const LynVal *values = lyn_arr_get(a, 1);
     if (what == 12 || what == 13 || what == 14) {
         if (what == 12 ? lyn_db_begin(db) : what == 13 ? lyn_db_commit(db) : lyn_db_rollback(db)) return LYN_GIVEN;
         return denied(db, why, cap);
     }
+    LynVal *values = lyn_arr_len(lyn_arr_get(a, 1)) ? values_of(lyn_arr_get(a, 1)) : NULL;
     if (what == 11) {
-        int64_t n = lyn_db_exec(db, text(a, 0), lyn_arr_len(values) ? values : NULL); /* without values it may be several statements */
+        int64_t n = lyn_db_exec(db, text(a, 0), values); /* without values it may be several statements */
+        lyn_free(values);
         if (n < 0) return denied(db, why, cap);
-        lynbuf_appendf(out, "[%lld,%lld]", (long long)n, (long long)lyn_db_last_insert_id(db));
+        lynbuf_appendf(out, "[%lld,%lld]", (long long)n, adds_a_row(text(a, 0)) ? (long long)lyn_db_last_insert_id(db) : 0LL);
         return LYN_GIVEN;
     }
-    LynVal *rows = lyn_db_try(db, text(a, 0), lyn_arr_len(values) ? values : NULL);
+    LynVal *rows = lyn_db_try(db, text(a, 0), values);
+    lyn_free(values);
     if (!rows) return denied(db, why, cap);
     const LynVal *top = lyn_arr_get(rows, 0);
     if (what != 16 && top && top->type == LYN_OBJ && top->u.o.len == 1) { /* one column: as plain values, too, for a Vec<u64> */

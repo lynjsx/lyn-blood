@@ -218,14 +218,9 @@ bool lyn_make_migration(const LynPaths *p, const char *name, char *out, size_t c
     LynBuf b;
     lynbuf_init(&b);
     char *q = lyn_db_name(table);
-    LynEnv env;
-    memset(&env, 0, sizeof(env));
-    lyn_env_init_in(&env, p->root, p->cache);
-    const char *url = lyn_env_get(&env, "DATABASE_URL", "");
-    bool server = lyn_remote_is_url(url), my = server && (*url == 'm' || *url == 'M');
-    if (*table) lynbuf_appendf(&b, "CREATE TABLE %s (\n    id %s,\n    created_at %s NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\n-- down\nDROP TABLE %s;\n", q, my ? "BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY" : server ? "BIGSERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT", server ? "TIMESTAMP" : "TEXT", q);
+    /* (one text for every database: lyn_remote_ids) */
+    if (*table) lynbuf_appendf(&b, "CREATE TABLE %s (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP\n);\n-- down\nDROP TABLE %s;\n", q, q);
     else lynbuf_puts(&b, "-- ALTER TABLE notes ADD COLUMN color TEXT NOT NULL DEFAULT '';\n-- down\n-- ALTER TABLE notes DROP COLUMN color;\n");
-    lyn_env_free(&env);
     free(q);
     bool ok = lyn_write_file_atomic(out, b.data, b.len, 0644);
     lynbuf_free(&b);

@@ -41,8 +41,9 @@ typedef enum {
 typedef struct LynVal LynVal;
 
 /* POOLED: belongs to the request, whose end frees it; lyn_free leaves it. BORROWS: a list or object whose items belong
- * to others (what filter() gives). HELD: is in a list or object, which frees it; put into a second one it is copied. */
-enum { LYN_POOLED = 1, LYN_BORROWS = 2, LYN_HELD = 4 };
+ * to others (what filter() gives). HELD: is in a list or object, which frees it; put into a second one it is copied.
+ * BYTES: a LYN_STR that is no text but bytes: it comes from a column of bytes, or goes into one */
+enum { LYN_POOLED = 1, LYN_BORROWS = 2, LYN_HELD = 4, LYN_BYTES = 8 };
 
 typedef struct {
     char   *key;
@@ -81,6 +82,7 @@ LynVal *lyn_int(int64_t i);
 LynVal *lyn_double(double d);
 LynVal *lyn_str(const char *s);
 LynVal *lyn_strn(const char *s, size_t len);
+LynVal *lyn_bytes(const char *s, size_t len); /* the same with LYN_BYTES */
 LynVal *lyn_arr(void);
 LynVal *lyn_obj(void);
 void    lyn_free(LynVal *v);

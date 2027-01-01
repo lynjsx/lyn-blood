@@ -11,4 +11,5 @@ The server is the one of Lyn C (`FROM` says which commit), in the form that Lyn 
 - `lyn_project.c`: the page of a file is the component that has its name (`the_page`).
 - `lyn_middleware.c`, `lyn_http.c`: middleware that is written in Blood, around every request, an address, a page, a layout or a function.
 - `lyn_upload.c`, `lyn_eval.c` (`endpoint_args`), `lyn_http.c`, `lyn_request.c`: a file as a parameter of a function.
+- `lyn_val.c`, `lyn_db.c`, `lyn_pg.c`, `lyn_mysql.c`, `lyn_remote.c`, `lyn_make.c`: bytes as a value of a database, and migrations with one text for all databases.
 - Connections that stay open, statements that stay prepared and a clean connection of the database for each request (`lyn_server.c`, `lyn_remote.c`, `lyn_ready.c`, `lyn_cached.c`) came from Lyn Odin on 26 December 2026.

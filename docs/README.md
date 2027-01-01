@@ -8,6 +8,7 @@ Lyn for Blood is **incubating**: version 0.1.0, not released, not security-revie
 - [Server functions](server-functions.md): asking the server from a handler, who may, endpoints for other programs.
 - [Middleware](middleware.md): a function around every request, an address, a page or a function.
 - [Services](services.md): the database, accounts, sessions, mail, files, the cache, jobs, live pages.
+- [PostgreSQL, MySQL and MariaDB](databases.md): their address, SQL for all of them, which value goes where.
 - [Files from visitors](uploads.md): sending them with progress, checking and storing them.
 - [Testing](testing.md): `lynb test`.
 - [Commands and settings](cli.md): `lynb`, `lyn.json`, `.env`, Studio and Admin, going live.

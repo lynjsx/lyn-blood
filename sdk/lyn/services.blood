@@ -12,7 +12,8 @@ pub struct Ran { changes: u64, id: i64 }
 /// Values for the question marks of a statement: one, or several in brackets
 pub trait Args { fn args(x: Self, mut out: str) }
 priv fn next(mut out: str) { if out != "" { out.push(",") } }
-impl Args for u64 { fn args(x: u64, mut out: str) { next(mut out); out.push("$x") } }
+/// (above 9223372036854775807 as a text: a database takes that for a NUMERIC or a BIGINT UNSIGNED, and no digit gets lost on the way)
+impl Args for u64 { fn args(x: u64, mut out: str) { next(mut out); if x > 9223372036854775807 { out.push("\"$x\"") } else { out.push("$x") } } }
 impl Args for i64 { fn args(x: i64, mut out: str) { next(mut out); out.push("$x") } }
 impl Args for u32 { fn args(x: u32, mut out: str) { next(mut out); out.push("$x") } }
 impl Args for i32 { fn args(x: i32, mut out: str) { next(mut out); out.push("$x") } }
@@ -23,6 +24,19 @@ impl Args for i8 { fn args(x: i8, mut out: str) { next(mut out); out.push("$x") 
 impl Args for bool { fn args(x: bool, mut out: str) { next(mut out); out.push(if x { "1" } else { "0" }) } }
 impl Args for f64 { fn args(x: f64, mut out: str) { next(mut out); if x - x != 0.0 { out.push("null") } else { out.push("$x") } } }
 impl Args for str { fn args(x: str, mut out: str) { next(mut out); json_text(x, mut out) } }
+/// Bytes, for a BLOB or a BYTEA
+impl Args for Vec<u8> {
+    fn args(x: Vec<u8>, mut out: str) {
+        next(mut out)
+        let hex: Vec<u8> = Vec.with_capacity(x.len() * 2)
+        for i in 0..x.len() {
+            let b = x[i].to_u64()
+            hex.push(std.enc.hex_digit_lower(b >> 4))
+            hex.push(std.enc.hex_digit_lower(b & 15))
+        }
+        out.push("{\"bytes\":\"${std.text.from_utf8(hex) ?? ""}\"}")
+    }
+}
 impl Args for () { fn args(_x: (), mut out: str) { let _ = out.len() } }
 impl<T: Args> Args for Option<T> { fn args(x: Option<T>, mut out: str) { match x { .Some(v) => v.args(mut out), .None => { next(mut out); out.push("null") } } } }
 impl<A: Args, B: Args> Args for (A, B) { fn args(x: (A, B), mut out: str) { x.0.args(mut out); x.1.args(mut out) } }
@@ -85,11 +99,11 @@ pub fn Db.first<T: Wire>(sql: str, args: Values) -> Option<T> needs { Db } fails
     if l.len() == 0 { return .None }
     .Some(l.swap_remove(0) catch { _ => fail DbError { text: "" } })
 }
-/// The first column of the first row: Db.value<u64>("SELECT count(*) FROM orders", ())
+/// The first column of the first row, .None when there is no row or a NULL: Db.value<u64>("SELECT count(*) FROM orders", ())
 pub fn Db.value<T: Wire>(sql: str, args: Values) -> Option<T> needs { Db } fails { DbError } {
-    let l: Vec<T> = rows(Db.ask(16, with(sql, args))?)?
+    let l: Vec<Option<T>> = rows(Db.ask(16, with(sql, args))?)?
     if l.len() == 0 { return .None }
-    .Some(l.swap_remove(0) catch { _ => fail DbError { text: "" } })
+    l.swap_remove(0) catch { _ => fail DbError { text: "" } }
 }
 /// A statement that changes something
 pub fn Db.run(sql: str, args: Values) -> Ran needs { Db } fails { DbError } {

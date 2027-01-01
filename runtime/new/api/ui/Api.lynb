@@ -13,7 +13,7 @@ fn show_item(id: u64) -> app.items.Item fails { Refused } {
 @route("POST", "/api/items")
 @auth
 fn add_item(name: str) -> app.items.Item fails { Refused } {
-    if name == "" { fail Refused { text: "An item needs a name" } }
+    if name.trim() == "" || name.len() > 190 { fail Refused { text: "An item needs a name of up to 190 characters" } }
     Page.status(201)
     app.items.add(name)
 }

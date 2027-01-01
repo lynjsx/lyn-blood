@@ -64,7 +64,9 @@ impl Wire for f64 {
     }
     fn from_wire(c: std.json.Cursor) -> f64 fails { Unfit } {
         if (try c.as_f64()).ok() is .Some(v) { return v }
+        // (a NUMERIC comes as its digits, "12.50")
         let s = c.as_str() catch { _ => fail Unfit { at: "a number" } }
+        if (try std.num.parse_f64(s)).ok() is .Some(v) { return v }
         let zero: f64 = 0.0
         if s == "NaN" { zero / zero } else if s == "inf" { 1.0 / zero } else if s == "-inf" { -1.0 / zero } else { fail Unfit { at: "a number" } }
     }

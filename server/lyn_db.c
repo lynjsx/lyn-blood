@@ -254,6 +254,7 @@ static void bind_params(sqlite3_stmt *stmt, const LynVal *params) {
             else if (v->type == LYN_BOOL)  sqlite3_bind_int(stmt, idx, v->u.b ? 1 : 0);
             else if (v->type == LYN_INT)   sqlite3_bind_int64(stmt, idx, v->u.i);
             else if (v->type == LYN_DOUBLE) sqlite3_bind_double(stmt, idx, v->u.d);
+            else if (v->type == LYN_STR && v->own & LYN_BYTES) sqlite3_bind_blob(stmt, idx, v->u.s.ptr, (int)v->u.s.len, SQLITE_TRANSIENT);
             else if (v->type == LYN_STR)   sqlite3_bind_text(stmt, idx, v->u.s.ptr, (int)v->u.s.len, SQLITE_TRANSIENT);
             else {
                 char *js = lyn_json_stringify(v);
@@ -274,6 +275,7 @@ static void bind_params(sqlite3_stmt *stmt, const LynVal *params) {
             else if (v->type == LYN_BOOL)  sqlite3_bind_int(stmt, idx, v->u.b ? 1 : 0);
             else if (v->type == LYN_INT)   sqlite3_bind_int64(stmt, idx, v->u.i);
             else if (v->type == LYN_DOUBLE) sqlite3_bind_double(stmt, idx, v->u.d);
+            else if (v->type == LYN_STR && v->own & LYN_BYTES) sqlite3_bind_blob(stmt, idx, v->u.s.ptr, (int)v->u.s.len, SQLITE_TRANSIENT);
             else if (v->type == LYN_STR)   sqlite3_bind_text(stmt, idx, v->u.s.ptr, (int)v->u.s.len, SQLITE_TRANSIENT);
             else {
                 char *js = lyn_json_stringify(v);
@@ -439,7 +441,7 @@ static LynVal *query(LynDb *db, const char *sql, const LynVal *params, bool *ok)
             else {
                 const char *txt = (const char *)sqlite3_column_text(stmt, c);
                 int bytes = sqlite3_column_bytes(stmt, c);
-                lyn_obj_set(row, name, lyn_strn(txt ? txt : "", (size_t)bytes));
+                lyn_obj_set(row, name, ct == SQLITE_BLOB ? lyn_bytes(txt ? txt : "", (size_t)bytes) : lyn_strn(txt ? txt : "", (size_t)bytes));
             }
         }
         lyn_arr_push(rows, row);
@@ -1063,7 +1065,9 @@ LynVal *lyn_migrate_dir(LynDb *db, const char *dir, bool back) {
         else if (back && !down) { snprintf(why, sizeof(why), "%s has no part \"-- down\"", name); ok = false; }
         else {
             if (!back && down) *down = '\0';
-            ok = lyn_db_exec_script(db, back ? down : sql);
+            char *own = lyn_remote_ids(lyn_db_kind(db), back ? down : sql);
+            ok = lyn_db_exec_script(db, own);
+            free(own);
             if (!ok) snprintf(why, sizeof(why), "%s: %.400s", name, db->last_err);
         }
         free(sql);

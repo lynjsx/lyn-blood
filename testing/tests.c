@@ -38,9 +38,10 @@ static void add_json(Text *t, const char *s, size_t n) {
     adds(t, "\"");
 }
 /* The JSON text at p, without its quotes; p goes behind it */
-static char *a_text(const char **p) {
+static char *a_text_of(const char **p, size_t *n) {
     Text t = {0};
     adds(&t, "");
+    *n = 0;
     if (**p != '"') return t.p;
     for ((*p)++; **p && **p != '"'; (*p)++) {
         if (**p != '\\') { add(&t, *p, 1); continue; }
@@ -51,8 +52,10 @@ static char *a_text(const char **p) {
         add(&t, &c, 1);
     }
     if (**p) (*p)++;
+    *n = t.n;
     return t.p;
 }
+static char *a_text(const char **p) { size_t n; return a_text_of(p, &n); }
 static uint64_t failed(const char *why) {
     answer.n = 0;
     adds(&answer, why);
@@ -96,8 +99,19 @@ static void one_value(sqlite3_stmt *st, int i) {
         case SQLITE_NULL: adds(&answer, "null"); break;
         case SQLITE_INTEGER: snprintf(b, sizeof(b), "%lld", (long long)sqlite3_column_int64(st, i)); adds(&answer, b); break;
         case SQLITE_FLOAT: snprintf(b, sizeof(b), "%.17g", sqlite3_column_double(st, i)); adds(&answer, b); break;
+        case SQLITE_BLOB: { /* a Vec<u8> */
+            const unsigned char *s = (const unsigned char *)sqlite3_column_blob(st, i);
+            adds(&answer, "[");
+            for (int k = 0; k < sqlite3_column_bytes(st, i); k++) { snprintf(b, sizeof(b), k ? ",%u" : "%u", s[k]); adds(&answer, b); }
+            adds(&answer, "]");
+            break;
+        }
         default: add_json(&answer, (const char *)sqlite3_column_text(st, i), (size_t)sqlite3_column_bytes(st, i));
     }
+}
+static int adds_a_row(const char *sql) {
+    for (; *sql; sql++) if (strncasecmp(sql, "INSERT", 6) == 0 || strncasecmp(sql, "REPLACE", 7) == 0) return 1;
+    return 0;
 }
 static uint64_t ask_db(uint32_t what, const char *p) {
     if (!db) lynt_begin();
@@ -113,7 +127,16 @@ static uint64_t ask_db(uint32_t what, const char *p) {
     if (*p == ',') p++;
     if (*p == '[') p++;
     for (int i = 1; st && *p && *p != ']'; i++) {
-        if (*p == '"') { char *s = a_text(&p); sqlite3_bind_text(st, i, s, -1, SQLITE_TRANSIENT); free(s); }
+        if (*p == '"') { size_t n; char *s = a_text_of(&p, &n); sqlite3_bind_text(st, i, s, (int)n, SQLITE_TRANSIENT); free(s); }
+        else if (*p == '{') { /* {"bytes":"<hex>"} */
+            p += 9;
+            size_t n;
+            char *s = a_text_of(&p, &n);
+            for (size_t k = 0; k < n / 2; k++) { unsigned v = 0; sscanf(s + 2 * k, "%2x", &v); s[k] = (char)v; }
+            sqlite3_bind_blob(st, i, s, (int)(n / 2), SQLITE_TRANSIENT);
+            free(s);
+            p++;
+        }
         else if (*p == 'n') { sqlite3_bind_null(st, i); p += 4; }
         else {
             size_t n = strcspn(p, ",]");
@@ -144,7 +167,7 @@ static uint64_t ask_db(uint32_t what, const char *p) {
     sqlite3_finalize(st);
     st = NULL;
     if (what == 11 && *(rest + strspn(rest, " \r\n\t;"))) goto again; /* several statements */
-    if (what == 11) { char b[80]; snprintf(b, sizeof(b), "%d,%lld", sqlite3_changes(db), (long long)sqlite3_last_insert_rowid(db)); adds(&answer, b); }
+    if (what == 11) { char b[80]; snprintf(b, sizeof(b), "%d,%lld", sqlite3_changes(db), adds_a_row(sql) ? (long long)sqlite3_last_insert_rowid(db) : 0LL); adds(&answer, b); }
     adds(&answer, "]");
     free(sql);
     if (flat.n) { /* one column: as plain values, too */

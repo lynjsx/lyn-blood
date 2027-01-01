@@ -181,7 +181,7 @@ static LynVal *value(uint32_t type, const char *s, size_t n) {
             if (n >= 2 && s[0] == '\\' && s[1] == 'x') {
                 char *out = (char *)malloc(n / 2 + 1), *hex = lyn_strndup(s + 2, n - 2);
                 size_t len = 0;
-                LynVal *v = lyn_hex_decode(hex, (uint8_t *)out, n / 2, &len) ? lyn_strn(out, len) : lyn_strn(s, n);
+                LynVal *v = lyn_hex_decode(hex, (uint8_t *)out, n / 2, &len) ? lyn_bytes(out, len) : lyn_strn(s, n);
                 free(out);
                 free(hex);
                 return v;
@@ -274,6 +274,14 @@ bool lyn_pg_run(LynRemote *r, const char *sql, const LynVal *params, bool rows, 
         const LynVal *v = lyn_arr_get(params, i);
         if (!v || v->type == LYN_NULL) { put32(&b, 0xffffffffu); continue; }
         size_t n = 0;
+        if (v->type == LYN_STR && v->own & LYN_BYTES) { /* as the server writes them: \x and hex */
+            char *hex = lyn_hex_encode((const uint8_t *)v->u.s.ptr, v->u.s.len);
+            put32(&b, (uint32_t)(v->u.s.len * 2 + 2));
+            lynbuf_append(&b, "\\x", 2);
+            lynbuf_append(&b, hex, v->u.s.len * 2);
+            free(hex);
+            continue;
+        }
         char *s = lyn_remote_text(v, &n);
         put32(&b, (uint32_t)n);
         lynbuf_append(&b, s, n);

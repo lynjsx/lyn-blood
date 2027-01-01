@@ -64,6 +64,8 @@ npm ci --ignore-scripts
 make test
 ```
 
+Those with PostgreSQL and MySQL run when they get a server: `LYN_TEST_PGSQL=postgres://user:password@127.0.0.1/postgres` and `LYN_TEST_MYSQL=mysql://user:password@127.0.0.1/mysql`. They make databases of their own there, `lyn_blood_...`, and drop them.
+
 The [guides](docs/README.md) begin with [Getting started](docs/getting-started.md). [llms.txt](llms.txt) is for programs that write apps.
 
 ## What works, and what doesn't yet
@@ -75,7 +77,7 @@ Works, with tests:
 - calls of server functions with exact numbers, refusals (`Refused`) that a handler can catch, endpoints with `@route`
 - middleware: a function around every request, an address, a page or a function
 - files from visitors: `file: Upload` in a function with `@route`, sent from a page with its progress, checked by what is in them, stored under a name of their own
-- the services `Db` (SQLite), `Page`, `Request`, `Auth`, `Session`, `Cache`, `Mail`, `Storage`, `Queue` with `@job`, `Live`, `Log`, `Env`; `@schedule`; `@service` with a process of its own
+- the services `Db` (SQLite, PostgreSQL, MySQL and MariaDB), `Page`, `Request`, `Auth`, `Session`, `Cache`, `Mail`, `Storage`, `Queue` with `@job`, `Live`, `Log`, `Env`; `@schedule`; `@service` with a process of its own
 - `lynb new`, `serve`, `check`, `test`, `build`, `list`, `migrate`, `make:page`, `make:component`, `make:migration`
 - marks such as `@auth` and `@rate_limit`, read strictly: one that is written wrongly is a mistake, not a guard that guards nothing
 - Lyn Studio and Lyn Admin (`@admin`)
@@ -85,7 +87,7 @@ Works, with tests:
 Not there yet:
 
 - `call` with an address of another server, gates, migrations in Blood, social sign-in
-- a query builder: the database speaks SQL. PostgreSQL and MySQL are in the server, but nobody tried them from Blood
+- a query builder: the database speaks SQL
 - in the browser's code: closures over what the server is asked for, `Map`, texts of bytes. Each is a compile error that says so
 - a component kit
 - Windows doesn't work

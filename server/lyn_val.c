@@ -352,6 +352,11 @@ LynVal *lyn_strn(const char *s, size_t len) {
     v->u.s.len = len;
     return v;
 }
+LynVal *lyn_bytes(const char *s, size_t len) {
+    LynVal *v = lyn_strn(s, len);
+    v->own |= LYN_BYTES;
+    return v;
+}
 
 LynVal *lyn_str(const char *s) {
     if (!s) return lyn_strn("", 0);
@@ -405,7 +410,7 @@ LynVal *lyn_clone(const LynVal *v) {
         case LYN_BOOL:   return lyn_bool(v->u.b);
         case LYN_INT:    return lyn_int(v->u.i);
         case LYN_DOUBLE: return lyn_double(v->u.d);
-        case LYN_STR:    return lyn_strn(v->u.s.ptr, v->u.s.len);
+        case LYN_STR:    return v->own & LYN_BYTES ? lyn_bytes(v->u.s.ptr, v->u.s.len) : lyn_strn(v->u.s.ptr, v->u.s.len);
         case LYN_ARR: {
             LynVal *a = lyn_arr();
             for (size_t i = 0; i < v->u.a.len; i++) lyn_arr_push(a, lyn_clone(v->u.a.items[i]));

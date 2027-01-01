@@ -429,6 +429,30 @@ static char *numbered(LynDbKind kind, const char *sql, const LynVal *params, Lyn
     return lynbuf_steal(&b);
 }
 
+/* What counts up by itself is written in another way on each server. A migration says it as SQLite does, which neither of them would take */
+char *lyn_remote_ids(LynDbKind kind, const char *sql) {
+    static const char *const WORDS[] = {"INTEGER", "PRIMARY", "KEY", "AUTOINCREMENT"};
+    if (kind == LYN_SQLITE) return lyn_strdup(sql);
+    LynBuf b;
+    lynbuf_init(&b);
+    for (const char *p = sql; *p;) {
+        const char *q = past(kind, sql, p);
+        if (q != p) { lynbuf_append(&b, p, (size_t)(q - p)); p = q; continue; }
+        if (p == sql || !(isalnum((unsigned char)p[-1]) || p[-1] == '_')) {
+            int w = 0;
+            for (q = p; w < 4; w++) {
+                const size_t n = strlen(WORDS[w]);
+                if (lyn_strncasecmp(q, WORDS[w], n) != 0 || isalnum((unsigned char)q[n]) || q[n] == '_') break;
+                q += n;
+                if (w < 3) while (isspace((unsigned char)*q)) q++;
+            }
+            if (w == 4) { lynbuf_puts(&b, kind == LYN_PGSQL ? "BIGSERIAL PRIMARY KEY" : "BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY"); p = q; continue; }
+        }
+        lynbuf_putc(&b, *p++);
+    }
+    return lynbuf_steal(&b);
+}
+
 char *lyn_remote_text(const LynVal *v, size_t *n) {
     char room[64];
     if (v->type == LYN_STR) { char *s = (char *)malloc(v->u.s.len + 1); memcpy(s, v->u.s.ptr, v->u.s.len); s[v->u.s.len] = '\0'; *n = v->u.s.len; return s; }

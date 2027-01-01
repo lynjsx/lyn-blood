@@ -85,6 +85,7 @@ bool       lyn_remote_fail(LynRemote *r, const char *fmt, ...);
 bool       lyn_remote_broken(LynRemote *r, const char *what);
 /* A value of text that the server sent, as what it is */
 LynVal    *lyn_remote_number(const char *s, size_t n);
+char      *lyn_remote_ids(LynDbKind kind, const char *sql); /* a migration's SQL with INTEGER PRIMARY KEY AUTOINCREMENT as this server says it (free it) */
 char      *lyn_remote_text(const LynVal *v, size_t *n); /* a parameter as text (free it) */
 bool       lyn_pg_sign_in(LynRemote *r);
 bool       lyn_pg_run(LynRemote *r, const char *sql, const LynVal *params, bool rows, LynDone *done);

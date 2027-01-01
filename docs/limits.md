@@ -10,7 +10,6 @@ The tests run on macOS with Apple silicon and on Ubuntu 24.04 (x86-64 and arm64)
 - signing in with others, second factors
 - files that are read piece by piece: one that a visitor sends is in memory while its function runs
 - a query builder and models: the database speaks SQL here
-- PostgreSQL and MySQL: the server knows them, but nobody has tried them from Blood
 - a kit of components, a graph in Studio, tests that open a page
 - TLS and HTTP/2: use a web server in front
 
@@ -43,7 +42,8 @@ These run on the server only, and the compiler says so where you use them in a h
 | Time for one request | 30 seconds (`LYN_TIMEOUT`) |
 | Sessions | 12 hours without a visit, 7 days at most |
 
-- Limits of `@rate_limit`, live channels and the cache belong to one server.
+- Limits of `@rate_limit` and the cache belong to one server; live channels, too, unless `LIVE_STORE=database` is set.
+- While a statement runs, the time for the request doesn't count: it has a limit of its own, `?timeout=` in the [address of the database](databases.md).
 - A call that waits in a function of the operating system isn't stopped by the time limit, only one that computes. See [the security policy](../SECURITY.md).
 
 ## Building

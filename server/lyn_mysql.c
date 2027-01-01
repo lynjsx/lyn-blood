@@ -235,7 +235,10 @@ void lyn_mysql_bye(LynRemote *r) { r->seq = 0; send_packet(r, "\1", 1); }
 
 /* ---------------- Statements ---------------- */
 
-typedef struct { char *name; uint8_t type; bool is_unsigned; } Column;
+typedef struct { char *name; uint8_t type; bool is_unsigned, is_bytes; } Column;
+
+/* A BLOB and a BINARY have no characters (number 63); dates, numbers and JSON say so, too */
+static LynVal *letters(const Column *c, const char *s, size_t n) { return c->is_bytes ? lyn_bytes(s, n) : lyn_strn(s, n); }
 
 static LynVal *whole(uint64_t v, size_t size, bool is_unsigned) {
     if (is_unsigned) {
@@ -282,7 +285,7 @@ static LynVal *binary_value(Packet *p, const Column *c) {
         }
     }
     const char *s = text(p, &n);
-    return c->type == 0 || c->type == 246 ? lyn_remote_number(s, n) : lyn_strn(s, n);
+    return c->type == 0 || c->type == 246 ? lyn_remote_number(s, n) : letters(c, s, n);
 }
 
 static LynVal *text_value(Packet *p, const Column *c) {
@@ -294,7 +297,7 @@ static LynVal *text_value(Packet *p, const Column *c) {
         case 0: case 1: case 2: case 3: case 8: case 9: case 13: case 246: return lyn_remote_number(s, n);
         case 4: case 5: snprintf(room, sizeof(room), "%.*s", (int)(n < 60 ? n : 60), s); return lyn_double(strtod(room, NULL));
     }
-    return lyn_strn(s, n);
+    return letters(c, s, n);
 }
 
 static bool is_eof(const Packet *p) { return p->n && p->data[0] == 0xfe && p->n < 9; }
@@ -320,8 +323,11 @@ static bool answer(LynRemote *r, bool prepared, bool want, LynDone *done) {
             for (int k = 0; k < 5; k++) s = text(&p, &n); /* catalog, schema, table, its real name, and the name */
             c[i].name = lyn_strndup(s, n);
             text(&p, &n);
-            bytes(&p, 1 + 2 + 4);
+            bytes(&p, 1);
+            const bool plain = bytes(&p, 2) == 63;
+            bytes(&p, 4);
             c[i].type = (uint8_t)bytes(&p, 1);
+            c[i].is_bytes = plain && (c[i].type == 15 || (c[i].type >= 249 && c[i].type <= 254));
             c[i].is_unsigned = (bytes(&p, 2) & 0x20) != 0;
             if (p.short_) ok = lyn_remote_broken(r, "a column");
         } else if (!is_eof(&p)) ok = lyn_remote_broken(r, "columns");
@@ -421,8 +427,8 @@ static bool execute(LynRemote *r, uint32_t id, size_t takes, const LynVal *param
         }
         lynbuf_putc(&b, 1);
         for (size_t i = 0; i < takes; i++) {
-            LynType t = lyn_arr_get(params, i)->type;
-            le(&b, t == LYN_NULL ? 6 : 253, 2); /* numbers as text, too: MySQL finds every text that begins with no digit = 0 */
+            const LynVal *v = lyn_arr_get(params, i);
+            le(&b, v->type == LYN_NULL ? 6 : v->type == LYN_STR && v->own & LYN_BYTES ? 252 : 253, 2); /* numbers as text, too: MySQL finds every text that begins with no digit = 0 */
         }
         for (size_t i = 0; i < takes; i++) {
             const LynVal *v = lyn_arr_get(params, i);

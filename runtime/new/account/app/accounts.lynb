@@ -8,12 +8,15 @@ struct Row { id: u64, password_hash: str }
 /// Who is signed in; nobody: id 0
 pub fn me() -> Account { Auth.user<Account>() ?? Account { id: 0, name: "", email: "", role: "" } }
 
+/// Ann@Example.com and ann@example.com are one account
+fn one_way(email: str) -> str { std.text.lower(email.trim()) }
+
 @rate_limit("10/300s")
 pub fn register(name: str, email: str, password: str) fails { Refused } {
     let name = name.trim().clone()
-    let email = email.trim().clone()
+    let email = one_way(email)
     if name == "" || name.len() > 80 { fail Refused { text: "Please give your name, up to 80 characters." } }
-    if !email.contains("@") || email.len() > 200 { fail Refused { text: "This is no email address." } }
+    if !email.contains("@") || email.len() > 190 { fail Refused { text: "This is no email address." } }
     if password.len() < 8 || password.len() > 200 { fail Refused { text: "A password has 8 characters or more." } }
     // hashed before the look: it takes as long when the account is there already
     let hash = Auth.hash(password)
@@ -25,7 +28,7 @@ pub fn register(name: str, email: str, password: str) fails { Refused } {
 
 @rate_limit("10/300s")
 pub fn sign_in(email: str, password: str) fails { Refused } {
-    let row: Option<Row> = Db.first("SELECT id, password_hash FROM users WHERE email = ?", email.trim().clone())
+    let row: Option<Row> = Db.first("SELECT id, password_hash FROM users WHERE email = ?", one_way(email))
     // Without an account it takes as long, so that the time doesn't tell which accounts exist
     let hash: str = match row { .Some(r) => r.password_hash.clone(), .None => "" }
     if !Auth.verify(password, hash) { fail Refused { text: "Wrong email or password." } }

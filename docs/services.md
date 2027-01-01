@@ -14,7 +14,7 @@ pub fn low(below: u64) -> Vec<Tea> needs { lyn.Db } fails { lyn.DbError } {
 
 ## Database
 
-SQLite, in the file that `"database"` in `lyn.json` names. Tables are made by migrations, `.sql` files that run once, in the order of their names:
+SQLite, in the file that `"database"` in `lyn.json` names, or a server: [PostgreSQL, MySQL and MariaDB](databases.md). Tables are made by migrations, `.sql` files that run once, in the order of their names:
 
 ```sql database/migrations/2026_01_01_teas.sql
 CREATE TABLE teas (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, packs INTEGER NOT NULL DEFAULT 0, note TEXT);
@@ -54,7 +54,8 @@ fn move_packs(from: u64, to: u64, packs: u64) -> bool {
 
 - A row becomes a struct by the names of its columns. A column that can be NULL is an `Option`. With one column the list can hold the values themselves: `let names: Vec<str> = Db.all("SELECT name FROM teas", ())`.
 - **Values stand behind the statement**, for its question marks: `()` for none, one alone, several in brackets. A visitor's text never belongs into the statement itself.
-- `Db.run` gives `changes`, how many rows it changed, and `id`, that of the new row.
+- Bytes are a `Vec<u8>`, in a `BLOB`. [All kinds of values](databases.md#values).
+- `Db.run` gives `changes`, how many rows it changed, and `id`, that of a row it added.
 - A statement that fails ends the call, and the server's log says why, with the line. `catch` it where the app knows better, as in `add`.
 - What is left open at the end of a request, because of a trap for example, is rolled back.
 
